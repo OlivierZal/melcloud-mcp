@@ -235,8 +235,10 @@ const claimSignIn = (key: string, until: number): (() => void) => {
 
 // A sign-in in flight is waited for no longer than this call's own budget
 // lasts: given up meanwhile, the account is not opened this time, and
-// MELCloud has been asked nothing.
+// MELCloud has been asked nothing. A call whose time is already out does
+// not begin to wait: a signal that has fired tells nobody again.
 const waitFor = async ({ done }: SignIn, { signal }: Budget): Promise<void> => {
+  signal.throwIfAborted()
   await Promise.race([done, untilGivenUp(signal)])
   signal.throwIfAborted()
 }
@@ -255,6 +257,23 @@ const keepSession = async (
   }
 }
 
+// What an opening that does not serve leaves behind: nothing armed, what
+// it changed in the session stored, and with it a pause on sign-ins when
+// the step spent one.
+const letGo = async (
+  client: SessionClient,
+  session: SessionStore,
+  {
+    account,
+    logger,
+  }: { readonly account: { readonly name: string }; readonly logger: Logger },
+): Promise<typeof NOT_SERVED> => {
+  client[Symbol.dispose]()
+  session.holdSignIns()
+  await keepSession(session, account, logger)
+  return NOT_SERVED
+}
+
 // One client over the stored session. The SDK's `create()` resumes that
 // session, or signs in when it is handed the credentials, then lists the
 // account's units once. It never throws on a refused sign-in: the client
@@ -263,11 +282,20 @@ const keepSession = async (
 // signed in before the buildings the SDK may not be able to read. Without
 // its units, an account has nothing to serve.
 //
+// And in time: an account whose budget ran out while the SDK was still
+// asking is handed a client whose signal has fired, which no request of
+// the tool gets past.
+//
 // A client that is not served is let go at once, with what the SDK armed
 // in it for later: the retry it defers to the end of a pause would sign in
 // on its own, from every call still open at that moment. What the opening
 // changed in the session (a sign-in, a renewed token, a pause) is stored
-// before the next call looks for it.
+// before the next call looks for it. A sign-in step that changed the
+// session and still does not serve leaves a pause behind: MELCloud took
+// the sign-in and would not list the account, which the same sign-in at
+// the next call would not change. And the credentials are that step's
+// alone: once it is over, the client it leaves cannot sign in again on
+// its own, outside the place.
 const openOnce = async <TClient extends SessionClient, TManager>(
   {
     account,
@@ -284,6 +312,10 @@ const openOnce = async <TClient extends SessionClient, TManager>(
     key: account.key,
     store,
   })
+  // The store may have taken what was left of the budget. The SDK is not
+  // handed a signal that has fired: it would fail before any request and
+  // book a sign-in that failed, a minute's pause with it.
+  budget.signal.throwIfAborted()
   const listing = { hasAnswered: false }
   const client = await account.create({
     abortSignal: budget.signal,
@@ -295,13 +327,16 @@ const openOnce = async <TClient extends SessionClient, TManager>(
     },
     settingManager: session,
   })
-  if (!client.isAuthenticated() || !listing.hasAnswered) {
-    client[Symbol.dispose]()
-    await keepSession(session, account, logger)
-    return NOT_SERVED
+  if (
+    !client.isAuthenticated() ||
+    !listing.hasAnswered ||
+    budget.signal.aborted
+  ) {
+    return letGo(client, session, { account, logger })
   }
   budget.stop()
   await keepSession(session, account, logger)
+  session.endSignIn()
   return {
     manager: account.toManager(client),
     status: 'signed_in',
@@ -341,9 +376,10 @@ const signIn = async <TClient extends SessionClient, TManager>(
 // handed no credentials, so it reads the stored session, renews its
 // tokens, and can do no more. Calls that hold a session open that way side
 // by side, with a listing each and no sign-in, however long MELCloud takes
-// to answer. Only a call that finds nothing to resume signs in, in its
-// turn. A call that arrives while another signs in waits for it first, and
-// resumes what it stored.
+// to answer. Only a call the resume did not serve signs in, in its turn,
+// and only with time left: a resume that used up the budget is where the
+// opening ends. A call that arrives while another signs in waits for it
+// first, and resumes what it stored.
 const openConfigured = async <TClient extends SessionClient, TManager>(
   account: Account<TClient, TManager>,
   credentials: Credentials,
@@ -356,7 +392,9 @@ const openConfigured = async <TClient extends SessionClient, TManager>(
       await waitFor(inFlight, budget)
     }
     const resumed = await openOnce(attempt, false)
-    return inFlight !== undefined || resumed.status === 'signed_in'
+    return inFlight !== undefined ||
+      resumed.status === 'signed_in' ||
+      budget.signal.aborted
       ? resumed
       : signIn(attempt)
   })

@@ -129,8 +129,11 @@ signs in.
   for 15 minutes, so that your account is not locked. When MELCloud
   asks to slow down, it waits as long as MELCloud says, 2 hours at the
   most. After a sign-in that failed for another reason (MELCloud not
-  answering in time), it waits one minute. A corrected secret is tried
-  at the next call.
+  answering in time), it waits one minute. After a sign-in MELCloud took
+  without then listing the account's units, it waits 15 minutes too
+  before signing in again, and goes on using the session it got: the
+  account is back as soon as MELCloud lists it. A corrected secret is
+  tried at the next call.
 - Calls made at the same moment share one sign-in: one of them signs
   in, the others wait for it and use the session it gets. Once a session
   exists, calls do not wait for one another.

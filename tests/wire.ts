@@ -500,10 +500,14 @@ const untilFired = async (signal: AbortSignal): Promise<void> =>
     )
   })
 
-// A service that never answers: the request ends when it is given up, on
-// the reason it is given up for, as `fetch` ends it (a `TimeoutError` for
-// a budget that ran out, which the SDK reads as a passing failure).
-const untilAborted = async (signal: AbortSignal): Promise<Response> => {
+/**
+ * A service that never answers: the request ends when it is given up, on
+ * the reason it is given up for, as `fetch` ends it (a `TimeoutError` for
+ * a budget that ran out, which the SDK reads as a passing failure).
+ * @param signal - The signal of the request left unanswered.
+ * @returns Never an answer: the signal's reason, thrown once it fires.
+ */
+export const untilAborted = async (signal: AbortSignal): Promise<Response> => {
   await untilFired(signal)
   signal.throwIfAborted()
   // Never reached: a signal that fired has just thrown its reason.
@@ -568,6 +572,25 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
     },
   )
   return requests
+}
+
+/**
+ * Lets a test answer before the stand-in staged for it: one request held
+ * back, refused or counted, the others passed on as they are.
+ * @param answer - Sees each request, and passes on those it leaves alone.
+ */
+export const interceptWire = (
+  answer: (
+    request: Request,
+    pass: () => Promise<Response>,
+  ) => Promise<Response>,
+): void => {
+  const staged = globalThis.fetch
+  vi.stubGlobal(
+    'fetch',
+    async (input: string | Request | URL, init?: RequestInit) =>
+      answer(new Request(input, init), async () => staged(input, init)),
+  )
 }
 
 /**
@@ -646,6 +669,31 @@ export const withSlowWrites = (
 })
 
 /**
+ * A store one read of which takes time, as a store on a network can.
+ * @param store - The store to slow down.
+ * @param slowRead - Which of its reads is slow, counted from 1.
+ * @param durationMs - How long that read takes.
+ * @returns The same store, that one read delayed.
+ */
+export const withSlowRead = (
+  store: KeyValueStore,
+  slowRead: number,
+  durationMs: number,
+): KeyValueStore => {
+  let reads = 0
+  return {
+    ...store,
+    get: async (key): Promise<string | null> => {
+      reads += 1
+      if (reads === slowRead) {
+        await wait(durationMs)
+      }
+      return store.get(key)
+    },
+  }
+}
+
+/**
  * A store one read of which never answers: what a call the runtime ended
  * while it opened an account leaves behind.
  * @param store - The store to wrap.
@@ -699,6 +747,31 @@ export const seedHomeSession = async (store: KeyValueStore): Promise<void> => {
   await session.flush()
 }
 
+/**
+ * Stores a MELCloud Home session of the test's choosing: one the service
+ * has ended on its side when the test refuses these tokens.
+ * @param store - The store the sessions are read from.
+ * @param tokens - The session's two tokens.
+ * @param tokens.accessToken - What its requests are sent with.
+ * @param tokens.refreshToken - What renews it.
+ */
+export const seedHomeTokens = async (
+  store: KeyValueStore,
+  tokens: { readonly accessToken: string; readonly refreshToken: string },
+): Promise<void> => {
+  const session = await SessionStore.load({
+    canSignIn: true,
+    cipher: await createCipher(TEST_ENCRYPTION_KEY),
+    credentials: HOME_CREDENTIALS,
+    key: 'melcloud:home',
+    store,
+  })
+  session.set('accessToken', tokens.accessToken)
+  session.set('expiry', '2099-12-31T00:00:00.000Z')
+  session.set('refreshToken', tokens.refreshToken)
+  await session.flush()
+}
+
 const CLASSIC_CREDENTIALS = {
   password: 'classic-password',
   username: 'someone@example.com',
@@ -745,6 +818,30 @@ export const seedClassicPause = async (
   })
   session.set('loginBackoffUntil', String(Date.now() + durationMs))
   await session.flush()
+}
+
+/**
+ * Reads how long the sign-ins of an account are still paused for, off
+ * what the store holds: the SDK's own pause, kept with the session.
+ * @param store - The store the sessions are read from.
+ * @param account - The account whose pause is read.
+ * @returns The minutes the pause still has to run, or `null` without one.
+ */
+export const readStoredPause = async (
+  store: KeyValueStore,
+  account: 'classic' | 'home',
+): Promise<number | null> => {
+  const session = await SessionStore.load({
+    canSignIn: false,
+    cipher: await createCipher(TEST_ENCRYPTION_KEY),
+    credentials: account === 'classic' ? CLASSIC_CREDENTIALS : HOME_CREDENTIALS,
+    key: `melcloud:${account}`,
+    store,
+  })
+  const until = session.get('loginBackoffUntil')
+  return until === undefined
+    ? null
+    : Math.round((Number(until) - Date.now()) / 60_000)
 }
 
 /**
