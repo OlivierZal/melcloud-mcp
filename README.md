@@ -64,14 +64,16 @@ given to Cloudflare as secrets. Replace `<subdomain>` with your account's
 
 3. Give the connector its secrets. Each command asks for the value and
    stores it at Cloudflare: nothing is written to a file. The first one
-   offers to create the Worker: accept.
+   offers to create the Worker: accept. `--env=""` names the deployment
+   itself: the project also holds a `dev` environment, for running the
+   connector on your machine, which these commands must not touch.
 
    ```sh title="secrets"
-   npx wrangler secret put GITHUB_CLIENT_ID
-   npx wrangler secret put GITHUB_CLIENT_SECRET
-   npx wrangler secret put SESSION_ENCRYPTION_KEY
-   npx wrangler secret put ALLOWED_GITHUB_USER_ID
-   npx wrangler secret put MCP_RESOURCE
+   npx wrangler secret put GITHUB_CLIENT_ID --env=""
+   npx wrangler secret put GITHUB_CLIENT_SECRET --env=""
+   npx wrangler secret put SESSION_ENCRYPTION_KEY --env=""
+   npx wrangler secret put ALLOWED_GITHUB_USER_ID --env=""
+   npx wrangler secret put MCP_RESOURCE --env=""
    ```
 
    - `SESSION_ENCRYPTION_KEY` is a random value of your own. Generate it
@@ -85,10 +87,10 @@ given to Cloudflare as secrets. Replace `<subdomain>` with your account's
    you do not have.
 
    ```sh title="accounts"
-   npx wrangler secret put MELCLOUD_USERNAME
-   npx wrangler secret put MELCLOUD_PASSWORD
-   npx wrangler secret put MELCLOUD_HOME_USERNAME
-   npx wrangler secret put MELCLOUD_HOME_PASSWORD
+   npx wrangler secret put MELCLOUD_USERNAME --env=""
+   npx wrangler secret put MELCLOUD_PASSWORD --env=""
+   npx wrangler secret put MELCLOUD_HOME_USERNAME --env=""
+   npx wrangler secret put MELCLOUD_HOME_PASSWORD --env=""
    ```
 
 4. Deploy. The first deploy creates the two stores the connector keeps
@@ -122,14 +124,16 @@ signs in.
   an account that is signed in are listed, and the other account is
   served meanwhile. A zone of an account that is not signed in is not
   gone: the answer names the account, and the zone comes back with it.
+  An account that is not configured has no zone here.
 - After MELCloud refuses a sign-in, the connector does not ask it again
   for 15 minutes, so that your account is not locked. When MELCloud
   asks to slow down, it waits as long as MELCloud says, 2 hours at the
   most. After a sign-in that failed for another reason (MELCloud not
   answering in time), it waits one minute. A corrected secret is tried
   at the next call.
-- Calls made at the same moment take turns signing in, so that one
-  sign-in serves them all.
+- Calls made at the same moment share one sign-in: one of them signs
+  in, the others wait for it and use the session it gets. Once a session
+  exists, calls do not wait for one another.
 - A change to a house that spans both accounts is sent to both. If one
   refuses it, the answer names that account, and the other keeps the
   change.
@@ -140,7 +144,8 @@ signs in.
   and is used from the next call on.
 - If a deploy reports that a store is missing, create it with
   `npx wrangler kv namespace create OAUTH_KV` (then `SESSION_KV`) and add
-  the id it prints to that store's line in `wrangler.jsonc`.
+  the id it prints to that store's line in the first `kv_namespaces` of
+  `wrangler.jsonc`, the one outside `env`.
 - To stop everything, delete the Worker and its two stores (the KV
   namespaces `melcloud-mcp-oauth-kv` and `melcloud-mcp-session-kv`) in
   the Cloudflare dashboard, and the OAuth app at GitHub. Stores left

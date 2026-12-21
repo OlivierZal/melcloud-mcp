@@ -167,18 +167,21 @@ describe('the zones of the two accounts', () => {
       'accounts',
     ],
   ])(
-    'should say whose sign-in zone %j waits for when no account is opened',
+    'should say whose sign-in zone %j waits for when neither account is signed in',
     async (zoneId, accounts, waitedFor) => {
-      stageWire()
+      stageWire({
+        classicLogin: { ErrorId: 1, LoginData: null },
+        homeSignInStatus: 500,
+      })
       const { store } = createMemoryStore()
       const melcloud = await openMelcloud(
-        toTestOptions(store, { classic: null, home: null }),
+        toTestOptions(store),
         AbortSignal.timeout(5000),
       )
 
       expect(melcloud.accounts).toStrictEqual({
-        classic: 'not_configured',
-        home: 'not_configured',
+        classic: 'signed_out',
+        home: 'signed_out',
       })
       expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
         AccountNotSignedInError,
@@ -192,13 +195,17 @@ describe('the zones of the two accounts', () => {
   )
 
   it('should name the one account of a merged house that is not signed in', async () => {
-    stageWire()
+    stageWire({ homeSignInStatus: 500 })
     const { store } = createMemoryStore()
     const melcloud = await openMelcloud(
-      toTestOptions(store, { home: null }),
+      toTestOptions(store),
       AbortSignal.timeout(5000),
     )
 
+    expect(melcloud.accounts).toStrictEqual({
+      classic: 'signed_in',
+      home: 'signed_out',
+    })
     expect(() =>
       resolveAtaGroup(melcloud, 'mergedBuildings_1_building-1'),
     ).toThrow(
@@ -207,6 +214,58 @@ describe('the zones of the two accounts', () => {
 
     await melcloud.close()
   })
+
+  // An id that is no zone id of either account names nothing, wherever the
+  // accounts stand: nobody is told to wait for an account over it.
+  it.each([
+    'nonsense',
+    '',
+    'rooms_1',
+    'homedevices_unit-1',
+    'buildings_abc',
+    'buildings_01',
+    'buildings_1.5',
+    'buildings_-1',
+    'devices_1.1e1',
+  ])(
+    'should refuse %j, which is no zone id, while MELCloud Classic is not signed in',
+    async (zoneId) => {
+      const melcloud = await open({
+        classicLogin: { ErrorId: 1, LoginData: null },
+      })
+
+      expect(melcloud.accounts.classic).toBe('signed_out')
+      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+
+      await melcloud.close()
+    },
+  )
+
+  // The connector holds no credentials for an account: none of its zones
+  // is one here, and there is nothing to wait for.
+  it.each([
+    [{ classic: null }, 'buildings_1'],
+    [{ classic: null }, 'devices_11'],
+    [{ classic: null }, 'mergedBuildings_1_building-1'],
+    [{ home: null }, 'homeBuildings_building-1'],
+    [{ home: null }, 'homeDevices_unit-1'],
+    [{ home: null }, 'mergedBuildings_1_building-1'],
+  ] as const)(
+    'should refuse, with %j left out of the connector, the zone %j',
+    async (leftOut, zoneId) => {
+      stageWire()
+      const { store } = createMemoryStore()
+      await seedHomeSession(store)
+      const melcloud = await openMelcloud(
+        toTestOptions(store, leftOut),
+        AbortSignal.timeout(5000),
+      )
+
+      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+
+      await melcloud.close()
+    },
+  )
 
   it('should say that MELCloud did not answer a read', async () => {
     const melcloud = await open({

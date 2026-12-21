@@ -7,10 +7,14 @@ import {
 import { z } from 'zod'
 
 import manifest from '../package.json' with { type: 'json' }
-import { type Melcloud, ACCOUNT_STATUSES } from './melcloud/clients.ts'
+import type { Melcloud } from './melcloud/clients.ts'
 import { getErrorMessage } from './melcloud/failures.ts'
 import { readAtaGroup, writeAtaGroup } from './melcloud/group.ts'
-import { ACCOUNT_NAMES, listAtaZones } from './melcloud/targets.ts'
+import {
+  ACCOUNT_NAMES,
+  ACCOUNT_STATUSES,
+  listAtaZones,
+} from './melcloud/targets.ts'
 import {
   FAN_SPEEDS,
   HORIZONTAL_VANES,

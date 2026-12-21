@@ -54,11 +54,12 @@ valid token goes to the MCP handler, everything else to
 A tool call (`src/mcp.ts`) opens both MELCloud accounts
 (`src/melcloud/clients.ts`), answers, and closes them whatever happened:
 
-1. Each account's opening takes its turn among the calls of the isolate
-   (below). Its session is read from KV and decrypted
-   (`session-store.ts`), the SDK's `create()` resumes it or signs in
-   from the Worker's secrets, then lists the account's units once, and
-   a session the opening changed is written back at once.
+1. Each account opens in two steps at most (below). Its session is read
+   from KV and decrypted (`session-store.ts`) and the SDK's `create()`
+   RESUMES it, handed no credentials, then lists the account's units
+   once. Only when that leaves the account unserved does a second client
+   sign in from the Worker's secrets, one call at a time in the isolate.
+   What a step changed in the session is written back at once.
 2. The tool reads or writes through the SDK's facades (`targets.ts`
    resolves a zone id to an `AtaGroup`, `group.ts` reads and writes it,
    `vocabulary.ts` translates names and wire numbers).
@@ -69,8 +70,8 @@ Nothing a call needs outlives it but the two KV entries. That is by
 design, not a shortcut: an isolate can be cold on every call, so no
 MELCloud state is kept in memory, no periodic sync is armed
 (`syncIntervalMinutes: false`), and the registry is listed fresh each
-time. The one thing an isolate remembers is whose turn it is to open an
-account, which a cold isolate has no need of.
+time. The one thing an isolate remembers is which of its calls is
+signing in to an account, which a cold isolate has no need of.
 
 ## Decisions, and what was measured
 
@@ -108,7 +109,9 @@ authenticated once `/context` named who is signed in, and the buildings
 beside that name may be ones the SDK refuses (a building answered with
 no timezone lists nothing), so the account read signed in with no zone.
 An account with no home fires the event too, and is served with nothing
-to list. Such an account costs its listing and nothing more. Until
+to list (the suite holds it). An account whose buildings cannot be read
+costs its listing twice, once for each step of the opening, and no
+sign-in. Until
 melcloud-api 62.4.1 it cost a sign-in at EVERY call (measured: the whole
 sign-in, at each call): the SDK judged a stored session reusable on the
 listing, so a session MELCloud Home had just accepted was signed in
@@ -128,7 +131,15 @@ it no longer exists. `targets.ts` now tells the two apart: an id is
 served by an account (both, for a merged house), and when that account
 is not signed in the answer says so and names it
 (`AccountNotSignedInError`); "no such zone" is kept for an id the
-signed-in accounts do not list. Its text is written for whoever relays
+accounts do not list. The third review narrowed it twice, each case
+reproduced. An id is READ before its account is asked for: one that is
+no zone id (`nonsense`, `rooms_1`, another spelling of a number) names
+nothing wherever the accounts stand, where any id without a MELCloud
+Home prefix was answered "MELCloud Classic is not signed in" as soon as
+that account was not served. And an account the connector holds no
+credentials for serves no zone: its ids are answered "no such zone",
+there being nothing to wait for (`Managers` carries where each account
+stands for that). Its text is written for whoever relays
 it, a widget or Claude in a conversation: the account, then that the
 zone is out of reach FOR NOW, then that it is not gone and comes back
 with its account, so that nobody is told to choose another zone (the
@@ -145,31 +156,76 @@ not served this time; the other keeps the call's signal and the rest of
 its time. Before that (found by review, reproduced), the SDK's retries
 on a service that was down ran until the call's single signal fired, so
 the healthy account opened with a dead signal and every request the tool
-then made of it was refused. Whatever opening an account throws is
-logged and contained the same way, and a session that cannot be written
-back is logged, never turned into the failure of a call that was served.
+then made of it was refused. The budget is MELCloud's alone (third
+review, reproduced): the write of a session just opened used to sit
+inside it, so a budget that ran out during that write left an account
+reading `signed_in` over a client whose signal had fired, and every
+request of the tool refused. The count now stops as soon as the account
+has answered. Whatever opening an account throws is logged and contained
+the same way, and a session that cannot be written back is logged, never
+turned into the failure of a call that was served.
 
-**The openings of one account take turns.** MELCloud throttles sign-ins
-(four in seventy seconds trip it, by the SDK's own count), and the
-SDK's protections, one sign-in at a time and a stored pause after a
-refusal, belong to ONE client: here every call builds its own.
-Reproduced by the second review: five calls made at once, no usable
-session stored, made five sign-ins on each account, and five attempts
-with a password MELCloud refuses, the pause stored only afterwards. So
-the openings of an account wait for one another in the isolate
-(`inTurn`, `clients.ts`), and a session is written back as soon as it
-is opened: the next in line resumes it, or finds the pause, and asks
-MELCloud nothing more than its listing. Five calls now sign in once;
-the suite holds it on Node and, four calls across four requests, inside
-workerd. A turn is waited for within the account's own budget: a call
-that runs out of it while waiting gives the account up for this time
-and makes NO request (a sign-in cut short would arm the SDK's
-one-minute pause for a sign-in never made), and an opening the runtime
-ended before it could step aside holds up one call. What it does not
-cover: calls that land on different isolates each have their own
-turns. Serializing them for good takes one object every call goes
-through, a Durable Object, which would also let a client outlive a
-call: a change of architecture, not done, the owner's call.
+**An isolate signs in to an account once at a time, and resumes side by
+side.** MELCloud throttles sign-ins (four in seventy seconds trip it, by
+the SDK's own count), and the SDK's protections, one sign-in at a time
+and a stored pause after a refusal, belong to ONE client: here every
+call builds its own. Reproduced by the second review: five calls made at
+once, no usable session stored, made five sign-ins on each account, and
+five attempts with a password MELCloud refuses, the pause stored only
+afterwards. Its fix made the openings of an account wait for one
+another, whole. The third review showed what that cost, each point seen
+red in the suite before this design: calls that held a good session
+queued behind each other's listings and were refused when MELCloud was
+slow (four at once, a listing taking half the budget: two served); a
+call that gave up its wait let the next one in beside the opening it was
+itself waiting for (five at once on a MELCloud that does not answer:
+three sign-in requests); and the clients of accounts that were not
+served, kept until the call ended, each signed in on their own when a
+stored pause ran out (three calls, three sign-ins).
+
+So an account opens in two steps at most (`clients.ts`). It first
+RESUMES: the client is handed no credentials (`canSignIn`, in
+`session-store.ts`), so it reads the stored session, renews its tokens,
+and can do no more. Calls that hold a session open that way side by
+side: a listing each, no sign-in, no wait. Only a call that finds
+nothing to resume signs in, and an isolate makes one sign-in at a time
+for an account (`signIns`): the call that takes the place stores what it
+got, a session or the SDK's pause, before it gives the place back. A
+call that finds the place taken, when it arrives or once its own resume
+has failed, waits within its own budget, then resumes what was stored,
+and NEVER signs in itself: the other has just asked MELCloud, and its
+failure is not to be repeated. That rule is what keeps a refused
+password from being presented again when the pause could not even be
+stored. A client that is not served is let go at once, with the retry
+the SDK armed in it. And a call the runtime ended while it signed in
+never gives its place back: the place stops counting when that call's
+budget runs out, so the calls made later are not held up.
+
+Five calls at once sign in once, on a MELCloud that answers, refuses or
+does not answer, and so do four that hold a session MELCloud ended on
+its side: the suite holds each on Node, twenty mutants of the opening,
+of the store and of the zone ids are each killed, and four calls across
+four requests sign in once inside workerd. What that last test cannot show: the suite's runtime
+runs with `no_handle_cross_request_promise_resolution`, which the vitest
+pool adds, where a deployment at this compatibility date handles the
+promises of other requests. Measured apart (2026-12-21) on the runtime
+itself, workerd 2026-12-08 started on a Worker of some thirty lines,
+under the deployment's date and flags and then with the pool's: a
+request that awaits a promise another request created goes on when that
+request settles it, and behind a request its client ended it waits until
+its own limit, the promise never settling. Both settings behave alike.
+So the wait works as deployed, and a call that died holding the place
+costs what its budget bounds.
+
+What it costs, each measured: an account that cannot be served is opened
+twice by a call (two listings, the suite counts them); a token due for
+renewal is renewed by every call that resumes at that moment (three
+calls at once: three renewals and three writes of the session, where the
+former design made one). What it does not cover: calls that land on
+different isolates share nothing but the store. Serializing them for
+good takes one object every call goes through, a Durable Object, which
+would also let a client outlive a call: a change of architecture, not
+done, the owner's call.
 
 **The tools have no implicit target, and only a listed zone is one.**
 `get_ata_group_state` and `update_ata_group_state` take a zone id,
@@ -306,7 +362,7 @@ of CPU opening the accounts (two listings validated by the SDK) and 5 to
 14 ms on a group read; the first call, which signs in, 320 to 450 ms.
 The free plan allows 10 ms per request. The same call takes about 250 ms
 of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
-signs in). The production bundle is 2.4 MiB, 496 KiB compressed.
+signs in). The production bundle is 2.4 MiB, 499 KiB compressed.
 
 **Not verified, because it takes a deployment:** the creation of the
 two KV namespaces by the first deploy; the CPU time on Workers itself
@@ -316,9 +372,14 @@ from Cloudflare's addresses (it runs on the runtime, in
 treats those addresses differently is not known; if it refuses them the
 account reads `signed_out` and MELCloud Classic is still served);
 GitHub's and Claude's own behaviour against the deployed endpoint;
-calls that land on different isolates at once (their turns are not
-shared, KV has no compare-and-swap, the last writer wins, and a write
-that fails is logged); whether Cloudflare evaluates the module with the
+calls that land on different isolates at once (the place of the one
+that signs in is not shared, KV has no compare-and-swap, the last writer
+wins, and a write that fails is logged); that a read of the store right
+after a write in the same isolate returns what was written, which is
+what a call that waited for a sign-in resumes (the local store is
+consistent, KV is cached); what KV's limit of one write a second on a
+key does to calls that store a session in the same second; whether
+Cloudflare evaluates the module with the
 secrets bound when it validates an upload (`MCP_RESOURCE` is read at
 module scope: if it does not, the first deploy says so).
 
@@ -334,9 +395,11 @@ Two vitest projects (`vitest.config.ts`).
   stand-in holds units and a building that are NOT air-to-air, refuses a
   request whose signal has fired as `fetch` does, ends a silent one on
   the signal's own reason, and can fail a listing, stay silent, answer
-  late (so that calls overlap), list a second house whose MELCloud Home
-  ids hold underscores, answer a building the SDK refuses, or have its
-  store fail: what the outage suite (`tests/unit/outages.test.ts`)
+  late (so that calls overlap, an answer given up meanwhile ending as
+  `fetch` ends it), list a second house whose MELCloud Home ids hold
+  underscores, answer a building the SDK refuses, refuse a context key
+  that ended, or have its store fail, write slowly or leave one read
+  unanswered: what the outage suite (`tests/unit/outages.test.ts`)
   stands on.
 - `worker` runs inside workerd, the runtime the connector is deployed
   on: the OAuth flow end to end (registration, consent, a stand-in for
@@ -369,6 +432,22 @@ underscore, an unlisted Home read as served): each now turns a test
 red. What it could not break is as much a result: the eleven ways a
 Classic account opens, the budget of one account invisible to the
 other, the session binding, the consent bound to its browser.
+
+The third one (same day, one reader, on the fixes of the second: eight
+findings, three of them medium) is where the two-step opening, the
+budget that stops when an account has answered, the client let go when
+it is not served, the id read before its account and the account left
+out of the connector come from, with the measure of the runtime under
+the deployment's flags, `--env=""` in the commands the README gives and
+what `CONTRIBUTING.md` says leaves the machine. It named what the suite
+did not hold: a second write when a call ends, a failed write never
+retried, a MELCloud Home building id cut at an underscore, an account
+with no home, two lines of the turns. Each now turns a test red, or went
+with the turns. Its stand-in remarks are fixed in
+`tests/wire.ts`: a delayed answer no longer outlives the signal that
+gave it up. What it could not break: calls that each get their turn in
+time, the bounded wait, a store that fails for one call of four, the
+consent form.
 
 ## Tooling boundary (@olivierzal/configs)
 

@@ -321,6 +321,34 @@ describe('the MELCloud accounts of a request', () => {
     ).rejects.toThrow(/Invalid value/v)
   })
 
+  // A MELCloud Home building id may hold underscores, as a unit id may: it
+  // is told by its prefix and read whole, never cut.
+  it('should read a MELCloud Home building whose id holds an underscore', async () => {
+    const { melcloud } = await stage(
+      { hasSecondHouse: true },
+      { classic: null },
+    )
+
+    expect(listAtaZones(melcloud).map(({ id }) => id)).toContain(
+      'homeBuildings_building_2',
+    )
+    await expect(
+      readAtaGroup(melcloud, 'homeBuildings_building_2'),
+    ).resolves.toMatchObject({ zoneId: 'homeBuildings_building_2' })
+  })
+
+  // An account MELCloud Home accepts and that holds no home: signed in,
+  // with nothing to list.
+  it('should serve a MELCloud Home account that holds no home, over no zone', async () => {
+    const { melcloud } = await stage(
+      { homeContextStatus: 404 },
+      { classic: null },
+    )
+
+    expect(melcloud.accounts.home).toBe('signed_in')
+    expect(listAtaZones(melcloud)).toStrictEqual([])
+  })
+
   it.each([
     'buildings_99',
     'devices_99',

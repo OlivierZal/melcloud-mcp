@@ -14,13 +14,18 @@ const CREDENTIALS = { password: 'the-password', username: 'someone' } as const
 
 const load = async (
   store = createMemoryStore(),
-  overrides: { readonly credentials?: Credentials; readonly key?: string } = {},
+  overrides: {
+    readonly canSignIn?: boolean
+    readonly credentials?: Credentials
+    readonly key?: string
+  } = {},
 ): Promise<{
   readonly entries: Map<string, string>
   readonly session: SessionStore
 }> => ({
   entries: store.entries,
   session: await SessionStore.load({
+    canSignIn: true,
     cipher: await createCipher(TEST_ENCRYPTION_KEY),
     credentials: CREDENTIALS,
     key: KEY,
@@ -75,6 +80,21 @@ describe('the session store', () => {
     expect(session.get('username')).toBe('someone')
     expect(session.get('password')).toBe('the-password')
     expect(entries.size).toBe(0)
+  })
+
+  // A client that may only resume: it reads the session, and is handed
+  // nothing to sign in with.
+  it('should serve no credential to a client that may only resume, and the session all the same', async () => {
+    const store = createMemoryStore()
+    const { session: first } = await load(store)
+    first.set('contextKey', 'a-context-key')
+    await first.flush()
+
+    const { session } = await load(store, { canSignIn: false })
+
+    expect(session.get('username')).toBeUndefined()
+    expect(session.get('password')).toBeUndefined()
+    expect(session.get('contextKey')).toBe('a-context-key')
   })
 
   it('should write a changed session once, encrypted, and read it back', async () => {
