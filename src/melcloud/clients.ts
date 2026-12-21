@@ -377,13 +377,10 @@ const signIn = async <TClient extends SessionClient, TManager>(
 // handed no credentials, so it reads the stored session, renews its
 // tokens, and can do no more. Calls that hold a session open that way side
 // by side, with a listing each and no sign-in, however long MELCloud takes
-// to answer, and whatever another call's sign-in step is doing meanwhile:
-// over a stored session nobody refused, that step lists the account again
-// and signs in to nothing, and a call that waited for it first was held up
-// for as long as MELCloud took. Only a call the resume did not serve goes
-// on, in its turn, and only with time left: a resume that used up the
-// budget is where the opening ends. It then waits for a sign-in in flight
-// and resumes what that one stored, or signs in itself.
+// to answer. Only a call the resume did not serve signs in, in its turn,
+// and only with time left: a resume that used up the budget is where the
+// opening ends. A call that arrives while another signs in waits for it
+// first, and resumes what it stored.
 const openConfigured = async <TClient extends SessionClient, TManager>(
   account: Account<TClient, TManager>,
   credentials: Credentials,
@@ -391,8 +388,14 @@ const openConfigured = async <TClient extends SessionClient, TManager>(
 ): Promise<OpenedAccount<TManager>> =>
   openInTime(opening, async (budget) => {
     const attempt = { account, budget, credentials, opening }
+    const inFlight = getSignIn(account.key)
+    if (inFlight !== undefined) {
+      await waitFor(inFlight, budget)
+    }
     const resumed = await openOnce(attempt, false)
-    return resumed.status === 'signed_in' || budget.signal.aborted
+    return inFlight !== undefined ||
+      resumed.status === 'signed_in' ||
+      budget.signal.aborted
       ? resumed
       : signIn(attempt)
   })

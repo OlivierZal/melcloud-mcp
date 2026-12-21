@@ -812,52 +812,6 @@ describe('a sign-in that does not serve the account', () => {
     },
   )
 
-  // A call that holds a good session opens side by side with the others,
-  // even while another call's sign-in step lists the account again over
-  // that session, signing in to nothing (a stored session nobody refused
-  // stands since melcloud-api 63.0.0): waiting for that step first held
-  // it up for as long as MELCloud took to answer it (fifth review,
-  // reproduced).
-  it('should not hold up a call that holds a good session behind a step that signs in to nothing', async () => {
-    const requests = stageWire()
-    const seen = { listings: 0 }
-    interceptWire(async (request, pass) => {
-      const { pathname } = new URL(request.url)
-      if (pathname !== '/context') {
-        return pass()
-      }
-      seen.listings += 1
-      if (seen.listings === 1) {
-        return new Response('Forbidden', { status: 403 })
-      }
-      if (seen.listings === 2) {
-        await wait(400)
-      }
-      return pass()
-    })
-    const { store } = createMemoryStore()
-    await seedHomeSession(store)
-    const first = openMelcloud(
-      toTestOptions(store, { classic: null }),
-      AbortSignal.timeout(5000),
-    )
-    await vi.waitUntil(() => seen.listings === 2, { interval: 2 })
-
-    const second = await openMelcloud(
-      toTestOptions(store, { classic: null, openTimeoutMs: 150 }),
-      AbortSignal.timeout(5000),
-    )
-    const opened = await first
-
-    expect({
-      first: opened.accounts.home,
-      second: second.accounts.home,
-      signIns: requests.filter(({ path }) => path === HOME_SIGN_IN).length,
-    }).toStrictEqual({ first: 'signed_in', second: 'signed_in', signIns: 0 })
-
-    await Promise.all([opened.close(), second.close()])
-  })
-
   // The credentials are the sign-in step's alone. A client that signed in
   // and is then refused a request does not sign in again on its own,
   // outside the place: the next call does, in its turn.
@@ -1036,9 +990,8 @@ describe('calls made at once', () => {
   })
 
   // A call that runs out of time while another one signs in has asked
-  // MELCloud nothing: it read the store once, to resume, found nothing to
-  // resume, and waited. The account is not served this time, and no pause
-  // is left behind for a sign-in that was never made. Its giving up lets
+  // MELCloud nothing: the account is not served this time, and no pause is
+  // left behind for a sign-in that was never made. Its giving up lets
   // nobody in: a call made after it still waits for the sign-in in flight,
   // and resumes the session it leaves.
   it('should give up an account another call is signing in to, nothing asked', async () => {
@@ -1064,8 +1017,8 @@ describe('calls made at once', () => {
     )
 
     expect(second.accounts.classic).toBe('signed_out')
-    // Its resume's one read, and nothing once it gave up its wait.
-    expect(readsOfSecond).toBe(1)
+    // Nor has it asked the store anything, once it gave up its wait.
+    expect(readsOfSecond).toBe(0)
     expect(toPaths(requests)).toStrictEqual([CLASSIC_SIGN_IN])
     expect(logger.error).toHaveBeenCalledWith(
       'MELCloud Classic could not be opened:',

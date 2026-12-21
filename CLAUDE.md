@@ -263,21 +263,30 @@ a listing each, no sign-in, no wait. Only a call the resume did not serve
 signs in, with time left, and an isolate makes one sign-in at a time for
 an account (`signIns`): the call that takes the place stores what it got,
 a session or the SDK's pause, before it gives the place back. A call that
-finds the place taken once its own resume has failed waits within its own
-budget, then resumes what was stored, and NEVER signs in itself: the
-other has just asked MELCloud, and its failure is not to be repeated.
-That rule is what keeps a refused password from being presented again
-when the pause could not even be stored. A client that is not served is
-let go at once, with the retry the SDK armed in it. And a call the
-runtime ended while it signed in never gives its place back: the place
-stops counting when that call's budget runs out, so the calls made later
-are not held up. The fifth review (2026-12-21, low, reproduced) found
-what that bound costs a call that is alive but slow to store: a refused
-sign-in's pause still on its way to a slow store when the budget ends
-leaves the place free, and a call arriving then presents the refused
+finds the place taken, when it arrives or once its own resume has failed,
+waits within its own budget, then resumes what was stored, and NEVER
+signs in itself: the other has just asked MELCloud, and its failure is
+not to be repeated. That rule is what keeps a refused password from being
+presented again when the pause could not even be stored. A client that is
+not served is let go at once, with the retry the SDK armed in it. And a
+call the runtime ended while it signed in never gives its place back: the
+place stops counting when that call's budget runs out, so the calls made
+later are not held up. The fifth review (2026-12-21, low, reproduced)
+found what that bound costs a call that is alive but slow to store: a
+refused sign-in's pause still on its way to a slow store when the budget
+ends leaves the place free, and a call arriving then presents the refused
 password once more. Left as it is: holding the place longer gives up the
 takeover a slow call's successor relies on (the suite holds it), against
-one more refused attempt at most, once per slow write.
+one more refused attempt at most, once per slow write. The same review
+found what the wait on arrival costs since melcloud-api 63.0.0: over a
+stored session nobody refused, another call's sign-in step lists the
+account again and signs in to nothing, and a call holding a good session
+that arrives meanwhile waits for that listing, for as long as MELCloud
+takes or its own budget lasts. Also left as it is: resuming before
+waiting, its fix, made three timing tests of the bursts fail in two full
+runs out of ten and in the CI, where waiting first fails none of ten, and
+a race in the opening is not shipped unexplained for a wait that only a
+burst over a failing listing meets.
 
 The fourth review found three ways around that design, each reproduced. A
 call whose budget ran out while it resumed still went to wait for whoever
@@ -297,15 +306,7 @@ call's and its word the latest. And a client that had signed in kept the
 credentials while its call lasted: a request of the tool answered 401
 made it sign in again on its own, outside the place. The credentials are
 the sign-in step's alone (`endSignIn`): that request now fails, and the
-next call signs in, in its turn. The fifth review (2026-12-21, low,
-reproduced) removed the wait a call made on arrival, before its resume:
-over a stored session nobody refused, another call's sign-in step lists
-the account again and signs in to nothing (melcloud-api 63.0.0), and a
-call holding a good session waited for that listing as long as MELCloud
-took to answer it. A call now resumes first, side by side with any step
-in flight, and waits only once its resume did not serve; it reads the
-store once more for it, which a store that only resumed never writes over
-(the write counter above).
+next call signs in, in its turn.
 
 Five calls at once sign in once, on a MELCloud that answers, refuses or
 does not answer, and so do four that hold a session MELCloud ended on its
@@ -597,9 +598,9 @@ e-mail, token or name, no timer left after a call, 33 zone ids over six
 states of the accounts. The fifth one (same day, one reader, on
 melcloud-api 63.0.0 and the fourth's fix; eight findings, none high on
 the connector as deployed) is where the SDK's renewal pause and refusal
-rule come from, with the pause left to a sign-in alone and the wait moved
-after the resume here. One finding is left as it is, with its reason (the
-place of a slow call, above).
+rule come from, with the pause left to a sign-in alone here. Two low
+findings are left as they are, each with its reason (the place of a slow
+call and the wait on arrival, above).
 
 ## Tooling boundary (@olivierzal/configs)
 
