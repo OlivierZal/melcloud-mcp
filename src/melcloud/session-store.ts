@@ -261,9 +261,8 @@ export class SessionStore implements SettingManager {
     if (!CREDENTIAL_KEYS.has(key)) {
       return this.#values.get(key)
     }
-    return this.#canSignIn
-      ? this.#credentials[key === 'password' ? 'password' : 'username']
-      : undefined
+    const credential = key === 'password' ? 'password' : 'username'
+    return this.#canSignIn ? this.#credentials[credential] : undefined
   }
 
   /**

@@ -355,6 +355,17 @@ const readBody = (body: unknown): unknown => {
   }
 }
 
+// What MELCloud Classic answers to a listing: the context key a test
+// staged as ended is refused, any other is served.
+const answerClassicListing = (
+  contextKey: string | null,
+  options: WireOptions,
+): Response =>
+  options.classicRefusedKey !== undefined &&
+  contextKey === options.classicRefusedKey
+    ? new Response('Unauthorized', { status: 401 })
+    : toJson(toClassicListing(options), options.classicListingStatus)
+
 const answerClassic = (
   { body, contextKey, path }: ClassicRequest,
   options: WireOptions,
@@ -395,9 +406,7 @@ const answerClassic = (
       )
     }
     case '/Mitsubishi.Wifi.Client/User/ListDevices': {
-      return contextKey === options.classicRefusedKey
-        ? new Response('Unauthorized', { status: 401 })
-        : toJson(toClassicListing(options), options.classicListingStatus)
+      return answerClassicListing(contextKey, options)
     }
     default: {
       return new Response('Not found', { status: 404 })

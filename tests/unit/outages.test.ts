@@ -417,7 +417,10 @@ describe('a session and the credentials that opened it', () => {
 
     const melcloud = await openMelcloud(
       toTestOptions(store, {
-        classic: { password: 'the-right-one', username: 'someone@example.com' },
+        classic: {
+          password: 'corrected-password',
+          username: 'someone@example.com',
+        },
         home: null,
       }),
       AbortSignal.timeout(5000),
