@@ -44,7 +44,9 @@ one zone over the units of both.
 
 Everything below is done once, and you edit no file: what is yours is
 given to Cloudflare as secrets. Replace `<subdomain>` with your account's
-`workers.dev` subdomain (Cloudflare dashboard, **Workers & Pages**).
+`workers.dev` subdomain: the Cloudflare dashboard shows it on the
+**Workers & Pages** page, under **Subdomain**. Run every command from the
+connector's folder: wrangler reads the Worker's name there.
 
 1. Install, with your GitHub token in `NODE_AUTH_TOKEN`, and sign in to
    Cloudflare.
@@ -57,10 +59,13 @@ given to Cloudflare as secrets. Replace `<subdomain>` with your account's
 2. Create a GitHub OAuth app (GitHub, **Settings**, **Developer
    settings**, **OAuth Apps**, **New OAuth App**):
    - Homepage URL: `https://melcloud-mcp.<subdomain>.workers.dev`
-   - Authorization callback URL:
+   - Redirect URI (named Authorization callback URL on older forms):
      `https://melcloud-mcp.<subdomain>.workers.dev/callback`
+   - Leave the boxes below it unticked: wildcard matching, device flow
+     and expiring user tokens.
 
-   Then generate a client secret for it.
+   Then generate a client secret for it: GitHub shows it once. The app's
+   page shows its Client ID, which goes in `GITHUB_CLIENT_ID`.
 
 3. Give the connector its secrets. Each command asks for the value and
    stores it at Cloudflare: nothing is written to a file. The first one
@@ -92,6 +97,12 @@ given to Cloudflare as secrets. Replace `<subdomain>` with your account's
    npx wrangler secret put MELCLOUD_HOME_USERNAME --env=""
    npx wrangler secret put MELCLOUD_HOME_PASSWORD --env=""
    ```
+
+   A value typed wrong is corrected by running its command again. The
+   dashboard can do it too (the Worker's **Settings**, **Variables and
+   Secrets**): keep the type **Secret** there, as a value of the type
+   **Text** is shown to anyone with access to the dashboard and is removed
+   by the next deploy.
 
 4. Deploy. The first deploy creates the two stores the connector keeps
    its state in.

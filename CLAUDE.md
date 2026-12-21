@@ -238,7 +238,14 @@ password from being presented again when the pause could not even be
 stored. A client that is not served is let go at once, with the retry
 the SDK armed in it. And a call the runtime ended while it signed in
 never gives its place back: the place stops counting when that call's
-budget runs out, so the calls made later are not held up.
+budget runs out, so the calls made later are not held up. The fifth
+review (2026-12-21, low, reproduced) found what that bound costs a call
+that is alive but slow to store: a refused sign-in's pause still on its
+way to a slow store when the budget ends leaves the place free, and a
+call arriving then presents the refused password once more. Left as it
+is: holding the place longer gives up the takeover a slow call's
+successor relies on (the suite holds it), against one more refused
+attempt at most, once per slow write.
 
 The fourth review found three ways around that design, each reproduced.
 A call whose budget ran out while it resumed still went to wait for
@@ -381,6 +388,14 @@ file nobody touches. A Worker deleted without its two namespaces leaves
 them behind, and a fresh deploy then stops on names that exist: the
 README's teardown names them.
 
+**One address.** Left unstated, wrangler turns on a preview address for
+every version uploaded (`preview_urls`, a warning at the first deploy),
+each running with the deployment's secrets: a version replaced since, a
+defect included, stayed reachable at its own address. `wrangler.jsonc`
+states `preview_urls: false`, and `workers_dev: true` beside it, the
+connector's address being its `workers.dev` one; the warning is gone with
+them.
+
 **`npm run dev` runs its own environment.** Once a config defines
 `secrets`, wrangler hands a local Worker the names declared there and
 no other (second review, reproduced with wrangler's own loader): the
@@ -426,28 +441,39 @@ The free plan allows 10 ms per request. The same call takes about 250 ms
 of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
 signs in). The production bundle is 2.4 MiB, 499 KiB compressed.
 
-**Not verified, because it takes a deployment:** the creation of the
-two KV namespaces by the first deploy; the CPU time on Workers itself
-(Workers Logs shows it per invocation); MELCloud Home's sign-in
-from Cloudflare's addresses (it runs on the runtime, in
-`tests/worker/home.test.ts`, against a stand-in: whether AWS Cognito
-treats those addresses differently is not known; if it refuses them the
-account reads `signed_out` and MELCloud Classic is still served);
-GitHub's and Claude's own behaviour against the deployed endpoint;
-calls that land on different isolates at once (the place of the one
-that signs in is not shared, KV has no compare-and-swap, the last writer
-wins, and a write that fails is logged); that a read of the store right
-after a write in the same isolate returns what was written, which is
-what a call that waited for a sign-in resumes (the local store is
-consistent, KV is cached); what KV's limit of one write a second on a
-key does to calls that store a session in the same second; whether
-MELCloud Home's refresh tokens can be used once only, in which case
-calls that renew side by side leave one renewal standing and the others
-refused at their next call, a sign-in then (fourth review, a suspicion:
-the stand-in renews any number of times); whether
-Cloudflare evaluates the module with the
-secrets bound when it validates an upload (`MCP_RESOURCE` is read at
-module scope: if it does not, the first deploy says so).
+**Verified by the first deployment (2026-12-21, the owner's, from `main`
+on melcloud-api 62.4.1).** The first deploy created the two KV
+namespaces, and wrangler wrote their ids into `wrangler.jsonc` of the
+clone it ran from, as foreseen. Cloudflare evaluates the module at upload
+with the secrets bound: while `MCP_RESOURCE` held a value that was no
+`https` address, the upload was refused (error 10021, the OAuth
+provider's own `resourceMetadata.resource` check), so a deployment with
+that value cannot go live; the Worker started in 173 ms. The discovery
+documents answer on the deployed host:
+`/.well-known/oauth-protected-resource/mcp` names the resource
+`MCP_RESOURCE` gives, `/.well-known/oauth-authorization-server` names
+this host for its three endpoints with PKCE (`S256`), and `/mcp` without
+a token answers `401` with its `resource_metadata` pointer. Claude added
+the connector, its GitHub sign-in went through, and a widget used the
+three tools, a write included. Read from outside with no credential, and
+from the owner's report.
+
+**Not verified yet:** the CPU time on Workers itself (Workers Logs shows
+it per invocation); MELCloud Home's sign-in from Cloudflare's addresses
+(it runs on the runtime, in `tests/worker/home.test.ts`, against a
+stand-in: whether AWS Cognito treats those addresses differently is not
+known; if it refuses them the account reads `signed_out` and MELCloud
+Classic is still served); calls that land on different isolates at once
+(the place of the one that signs in is not shared, KV has no
+compare-and-swap, the last writer wins, and a write that fails is
+logged); that a read of the store right after a write in the same isolate
+returns what was written, which is what a call that waited for a sign-in
+resumes (the local store is consistent, KV is cached); what KV's limit of
+one write a second on a key does to calls that store a session in the
+same second; whether MELCloud Home's refresh tokens can be used once
+only, in which case calls that renew side by side leave one renewal
+standing and the others refused at their next call, a sign-in then
+(fourth review, a suspicion: the stand-in renews any number of times).
 
 ## Tests
 
