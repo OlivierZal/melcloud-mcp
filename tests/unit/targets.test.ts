@@ -282,7 +282,7 @@ describe('the zones of the two accounts', () => {
     const melcloud = await open({ homeBuildingName: 'Chalet' })
 
     await expect(
-      writeAtaGroup(melcloud, 'buildings_1', {}),
+      writeAtaGroup(melcloud, { update: {}, zoneId: 'buildings_1' }),
     ).resolves.toBeUndefined()
   })
 
@@ -296,8 +296,9 @@ describe('the zones of the two accounts', () => {
     })
 
     await expect(
-      writeAtaGroup(melcloud, 'mergedBuildings_1_building-1', {
-        setTemperature: 22,
+      writeAtaGroup(melcloud, {
+        update: { setTemperature: 22 },
+        zoneId: 'mergedBuildings_1_building-1',
       }),
     ).rejects.toThrow(
       /^Group update failed on groups: MELCloud Classic: .+; MELCloud Home: /v,

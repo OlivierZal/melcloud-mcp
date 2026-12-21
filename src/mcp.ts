@@ -22,9 +22,9 @@ import {
   VERTICAL_VANES,
 } from './melcloud/vocabulary.ts'
 
-// What follows a write MELCloud took, before the tool answers: the host's
-// business, which tells Homey (`src/index.ts`).
-type OnWriteSent = () => void
+// What follows a write once it is over, whatever came of it, before the
+// tool answers: the host's business, which tells Homey (`src/index.ts`).
+type OnWriteSettled = () => void
 
 // How a tool opens both MELCloud accounts for one call.
 type OpenMelcloud = (abortSignal: AbortSignal) => Promise<Melcloud>
@@ -229,7 +229,7 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
 const registerUpdateTool = (
   server: McpServer,
   open: OpenMelcloud,
-  onWriteSent: OnWriteSent,
+  onWriteSettled: OnWriteSettled,
 ): void => {
   server.registerTool(
     'update_ata_group_state',
@@ -248,8 +248,11 @@ const registerUpdateTool = (
     },
     async ({ zoneId, ...update }) =>
       answer(open, async (melcloud) => {
-        await writeAtaGroup(melcloud, zoneId, update)
-        onWriteSent()
+        await writeAtaGroup(melcloud, {
+          onSettled: onWriteSettled,
+          update,
+          zoneId,
+        })
         return { accounts: melcloud.accounts, requested: update, zoneId }
       }),
   )
@@ -259,13 +262,13 @@ const registerUpdateTool = (
  * The connector's MCP server: three tools over the air-to-air groups of
  * the MELCloud accounts. A fresh server answers each request.
  * @param open - Opens both MELCloud accounts for one call.
- * @param onWriteSent - Called once MELCloud took a write, before the tool
- * answers.
+ * @param onWriteSettled - Called once a write is over, whatever came of it,
+ * before the tool answers.
  * @returns The server, its tools registered.
  */
 export const createServer = (
   open: OpenMelcloud,
-  onWriteSent: OnWriteSent,
+  onWriteSettled: OnWriteSettled,
 ): McpServer => {
   const server = new McpServer({
     name: 'melcloud',
@@ -274,6 +277,6 @@ export const createServer = (
   })
   registerListTool(server, open)
   registerReadTool(server, open)
-  registerUpdateTool(server, open, onWriteSent)
+  registerUpdateTool(server, open, onWriteSettled)
   return server
 }

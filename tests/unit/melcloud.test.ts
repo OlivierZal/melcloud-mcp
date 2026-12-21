@@ -179,9 +179,9 @@ describe('the MELCloud accounts of a request', () => {
     const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
     const sentBefore = requests.length
 
-    await writeAtaGroup(melcloud, 'buildings_1', {
-      operationMode: 'cool',
-      setTemperature: 22.5,
+    await writeAtaGroup(melcloud, {
+      update: { operationMode: 'cool', setTemperature: 22.5 },
+      zoneId: 'buildings_1',
     })
 
     expect(requests.slice(sentBefore)).toStrictEqual([
@@ -199,7 +199,7 @@ describe('the MELCloud accounts of a request', () => {
   it('should write a merged house to both accounts', async () => {
     const { melcloud, requests } = await stage()
 
-    await writeAtaGroup(melcloud, HOUSE, { power: false })
+    await writeAtaGroup(melcloud, { update: { power: false }, zoneId: HOUSE })
 
     expect(
       toWrites(requests).map(({ method, path }) => `${method} ${path}`),
@@ -221,8 +221,9 @@ describe('the MELCloud accounts of a request', () => {
         .map(({ body, method, path }) => [method, path, body])
     const sentBeforeChalet = requests.length
 
-    await writeAtaGroup(melcloud, 'mergedBuildings_3_building_2', {
-      power: false,
+    await writeAtaGroup(melcloud, {
+      update: { power: false },
+      zoneId: 'mergedBuildings_3_building_2',
     })
 
     expect(toSent(sentBeforeChalet)).toStrictEqual([
@@ -235,7 +236,7 @@ describe('the MELCloud accounts of a request', () => {
     ])
 
     const sentBeforeDomicile = requests.length
-    await writeAtaGroup(melcloud, HOUSE, { power: false })
+    await writeAtaGroup(melcloud, { update: { power: false }, zoneId: HOUSE })
 
     expect(toSent(sentBeforeDomicile)).toStrictEqual([
       [
@@ -268,7 +269,10 @@ describe('the MELCloud accounts of a request', () => {
     ).resolves.toMatchObject({ state: { setTemperature: 21 } })
 
     const sentBefore = requests.length
-    await writeAtaGroup(melcloud, 'homeDevices_unit_2_a', { power: false })
+    await writeAtaGroup(melcloud, {
+      update: { power: false },
+      zoneId: 'homeDevices_unit_2_a',
+    })
 
     expect(
       requests
@@ -284,7 +288,10 @@ describe('the MELCloud accounts of a request', () => {
     const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
     const sentBefore = requests.length
 
-    await writeAtaGroup(melcloud, 'devices_12', { setTemperature: 12 })
+    await writeAtaGroup(melcloud, {
+      update: { setTemperature: 12 },
+      zoneId: 'devices_12',
+    })
 
     expect(
       requests
@@ -299,12 +306,19 @@ describe('the MELCloud accounts of a request', () => {
     ])
   })
 
-  it('should name the account of a merged house that did not take a change', async () => {
+  // MELCloud Classic took it: what follows a write follows this one too.
+  it('should name the account of a merged house that did not take a change, the write over all the same', async () => {
     const { melcloud } = await stage({ homeWriteStatus: 500 })
+    const onSettled = vi.fn<() => void>()
 
     await expect(
-      writeAtaGroup(melcloud, HOUSE, { power: false }),
+      writeAtaGroup(melcloud, {
+        onSettled,
+        update: { power: false },
+        zoneId: HOUSE,
+      }),
     ).rejects.toThrow(/^MELCloud Home: /v)
+    expect(onSettled).toHaveBeenCalledTimes(1)
   })
 
   it('should say what MELCloud Classic refuses of a change', async () => {
@@ -317,7 +331,10 @@ describe('the MELCloud accounts of a request', () => {
     })
 
     await expect(
-      writeAtaGroup(melcloud, 'buildings_1', { setTemperature: 22 }),
+      writeAtaGroup(melcloud, {
+        update: { setTemperature: 22 },
+        zoneId: 'buildings_1',
+      }),
     ).rejects.toThrow(/Invalid value/v)
   })
 

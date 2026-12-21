@@ -48,9 +48,10 @@ describe('the notice Homey is sent after a write', () => {
 
     await notifyHomey(ADDRESS, logger)
 
-    expect(requests.map(({ method, url }) => [method, url])).toStrictEqual([
-      ['GET', ADDRESS],
-    ])
+    // A redirect would carry the address on, over http perhaps.
+    expect(
+      requests.map(({ method, redirect, url }) => [method, redirect, url]),
+    ).toStrictEqual([['GET', 'manual', ADDRESS]])
     expect(timeout).toHaveBeenCalledExactlyOnceWith(5000)
     expect(signals).toHaveLength(1)
     expect(signals[0]).toBe(timeout.mock.results[0]?.value)
@@ -111,16 +112,19 @@ describe('the notice Homey is sent after a write', () => {
     },
   )
 
-  it('should log a refusal by its status alone', async () => {
-    stageHomey(() => new Response(`No Homey at ${ADDRESS}`, { status: 404 }))
-    const logger = createLogger()
+  it.each([302, 404])(
+    'should log a refusal by its status alone (%i)',
+    async (status) => {
+      stageHomey(() => new Response(`No Homey at ${ADDRESS}`, { status }))
+      const logger = createLogger()
 
-    await notifyHomey(ADDRESS, logger)
+      await notifyHomey(ADDRESS, logger)
 
-    expect(logger.error.mock.calls).toStrictEqual([
-      ['Homey was not told of a write: it answered 404'],
-    ])
-  })
+      expect(logger.error.mock.calls).toStrictEqual([
+        [`Homey was not told of a write: it answered ${String(status)}`],
+      ])
+    },
+  )
 
   // A failure's message may hold the address it was sent to: its name
   // alone is written.

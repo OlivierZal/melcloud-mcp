@@ -1,13 +1,15 @@
 import type { Logger } from '@olivierzal/melcloud-api'
 
-// Homey's relay answers as soon as it holds the request: the Flow it
-// starts runs after that answer.
+// How long Homey's relay is given to answer, before the notice is given
+// up.
 const NOTICE_TIMEOUT_MS = 5000
 
 // Sends the notice and lets go of what Homey answers, unread: what Homey
-// answered when it did not take it, nothing when it did.
+// answered when it did not take it, nothing when it did. No redirect is
+// followed: it would carry the address on, over http perhaps.
 const send = async (url: string): Promise<string | null> => {
   const response = await fetch(url, {
+    redirect: 'manual',
     signal: AbortSignal.timeout(NOTICE_TIMEOUT_MS),
   })
   await response.body?.cancel()
@@ -29,9 +31,9 @@ const toFailure = async (url: string): Promise<string | null> => {
  * now rather than at its next sync: one GET to the address of a Flow's
  * webhook trigger, which starts the Flow and carries nothing else. The
  * address holds the Homey's id and the Flow's event name, both the owner's
- * secret: it is called over https alone, and no line names it. A failure
- * only costs the wait for Homey's own sync: it is written by its status or
- * its name, and not retried.
+ * secret: it is called over https alone, with no redirect followed, and no
+ * line names it. A failure only costs the wait for Homey's own sync: it is
+ * written by its status or its name, and not retried.
  * @param url - The address of the Flow's webhook trigger. None, or an empty
  * one, tells no one.
  * @param logger - Where a failure is written.

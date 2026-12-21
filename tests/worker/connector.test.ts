@@ -1,10 +1,20 @@
-import { env, exports as worker } from 'cloudflare:workers'
+import { env, waitUntil, exports as worker } from 'cloudflare:workers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { toCodeChallenge } from '../../src/github.ts'
 import { TEST_HOMEY_WEBHOOK_URL } from '../secrets.ts'
 import { type WireRequest, interceptWire, stageWire } from '../wire.ts'
+
+// The runtime's own, telling what it was handed: a promise it did not get
+// may be dropped once the request is answered.
+vi.mock(import('cloudflare:workers'), async (importOriginal) => {
+  const workers = await importOriginal()
+  return {
+    ...(workers as object),
+    waitUntil: vi.fn<typeof workers.waitUntil>(workers.waitUntil),
+  }
+})
 
 // The connector as a client meets it, inside the runtime it is deployed
 // on: discovery, registration, consent, the GitHub sign-in (GitHub itself
@@ -449,8 +459,9 @@ describe('the connector on its runtime', () => {
     })
   })
 
-  it('should tell Homey of a write it sent, once, at the address it holds', async () => {
+  it('should tell Homey of a write it sent, once, at the address it holds, the runtime keeping hold of it', async () => {
     const { accessToken, notices } = await connect()
+    const handed = vi.mocked(waitUntil).mock.calls.length
 
     await call(accessToken, 'tools/call', {
       arguments: { power: false, zoneId: 'buildings_1' },
@@ -460,6 +471,10 @@ describe('the connector on its runtime', () => {
     expect(notices.map(({ method, url }) => [method, url])).toStrictEqual([
       ['GET', TEST_HOMEY_WEBHOOK_URL],
     ])
+    expect(waitUntil).toHaveBeenCalledTimes(handed + 1)
+    await expect(
+      vi.mocked(waitUntil).mock.lastCall?.[0],
+    ).resolves.toBeUndefined()
   })
 
   // What writes nothing tells Homey nothing: a read, and a change refused
@@ -484,7 +499,9 @@ describe('the connector on its runtime', () => {
     expect(notices).toStrictEqual([])
   })
 
-  it('should tell Homey nothing of a change MELCloud refused', async () => {
+  // A refusal may stand for a part of a house alone: the tool says it
+  // failed, and Homey reads what the units hold.
+  it('should tell Homey of a write MELCloud refused', async () => {
     const { accessToken } = await connect()
     stageWire({
       classicWrite: {
@@ -500,7 +517,7 @@ describe('the connector on its runtime', () => {
     })
 
     expect(JSON.stringify(answer)).toContain('Invalid value')
-    expect(notices).toStrictEqual([])
+    expect(notices).toHaveLength(1)
   })
 
   // The notice is the runtime's to finish after the answer: what becomes

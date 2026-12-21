@@ -239,7 +239,10 @@ describe('an account in trouble', () => {
       state: { setTemperature: 24 },
     })
     await expect(
-      writeAtaGroup(melcloud, 'buildings_1', { power: false }),
+      writeAtaGroup(melcloud, {
+        update: { power: false },
+        zoneId: 'buildings_1',
+      }),
     ).resolves.toBeUndefined()
     expect(toPaths(requests)).toContain('/Mitsubishi.Wifi.Client/Group/SetAta')
 
@@ -287,7 +290,10 @@ describe('an account in trouble', () => {
       home: 'signed_out',
     })
     await expect(
-      writeAtaGroup(melcloud, 'buildings_1', { power: false }),
+      writeAtaGroup(melcloud, {
+        update: { power: false },
+        zoneId: 'buildings_1',
+      }),
     ).resolves.toBeUndefined()
     expect(toPaths(requests)).toContain('/Mitsubishi.Wifi.Client/Group/SetAta')
 
@@ -354,7 +360,10 @@ describe('an account in trouble', () => {
 
     expect(melcloud.accounts.classic).toBe('signed_in')
     await expect(
-      writeAtaGroup(melcloud, 'buildings_1', { power: false }),
+      writeAtaGroup(melcloud, {
+        update: { power: false },
+        zoneId: 'buildings_1',
+      }),
     ).resolves.toBeUndefined()
     expect(toPaths(requests)).toContain('/Mitsubishi.Wifi.Client/Group/SetAta')
 
@@ -422,9 +431,18 @@ describe('an account in trouble', () => {
     await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
       'MELCloud Classic is not signed in, so zone "buildings_1" is out of reach for now. The zone is not gone: it comes back with its account',
     )
+
+    // Nothing is sent, so nothing follows.
+    const onSettled = vi.fn<() => void>()
+
     await expect(
-      writeAtaGroup(melcloud, 'mergedBuildings_1_building-1', { power: false }),
+      writeAtaGroup(melcloud, {
+        onSettled,
+        update: { power: false },
+        zoneId: 'mergedBuildings_1_building-1',
+      }),
     ).rejects.toThrow('MELCloud Classic is not signed in')
+    expect(onSettled).not.toHaveBeenCalled()
     // An id that names nothing keeps its own answer.
     await expect(readAtaGroup(melcloud, 'homeDevices_unknown')).rejects.toThrow(
       'No air-to-air zone "homeDevices_unknown"',

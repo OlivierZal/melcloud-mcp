@@ -25,6 +25,24 @@ interface AtaGroupReading {
 }
 
 /**
+ * A change to a zone's group, and what follows it.
+ */
+interface AtaGroupWrite {
+  /**
+   * The fields to change.
+   */
+  readonly update: AtaGroupUpdate
+  /**
+   * The zone, by its id in the zone list.
+   */
+  readonly zoneId: string
+  /**
+   * Called once the write is over, whatever came of it.
+   */
+  readonly onSettled?: () => void
+}
+
+/**
  * MELCloud did not answer a read: its own failure, a paused account, a
  * session it refused.
  */
@@ -71,15 +89,19 @@ export const readAtaGroup = async (
  * in ONE request, whose answer is enough: nothing is read before or after.
  * A change that changes nothing is a success.
  * @param managers - Each account's facade manager, or `null`.
- * @param zoneId - A zone id as the zone list gives it.
- * @param update - The fields to change.
+ * @param write - The change, the zone it is for and what follows it.
+ * @param write.onSettled - Called once the write is over, whatever came of
+ * it: a merged house, or a MELCloud Home zone of several units, may hold
+ * part of a write that failed. A zone out of reach is not written, and
+ * calls nothing.
+ * @param write.update - The fields to change.
+ * @param write.zoneId - A zone id as the zone list gives it.
  * @throws An {@link Error} whose message names what failed, each account
  * of a merged house by its name.
  */
 export const writeAtaGroup = async (
   managers: Managers,
-  zoneId: string,
-  update: AtaGroupUpdate,
+  { onSettled, update, zoneId }: AtaGroupWrite,
 ): Promise<void> => {
   const group = resolveAtaGroup(managers, zoneId)
   try {
@@ -88,5 +110,7 @@ export const writeAtaGroup = async (
     if (!(error instanceof NoChangesError)) {
       throw toWriteFailure(error)
     }
+  } finally {
+    onSettled?.()
   }
 }

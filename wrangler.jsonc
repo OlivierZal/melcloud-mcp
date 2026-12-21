@@ -47,6 +47,11 @@
     "enabled": true,
     // The GitHub callback carries a one-time code and a state in its query.
     "redact_query_string": true,
+    // A trace records each outbound request with its whole address, the
+    // Homey webhook's included, which is a secret. Off by name rather than
+    // by default: a later compatibility date is announced to turn traces
+    // on with the logs.
+    "traces": { "enabled": false },
   },
   "dev": { "port": 8788 },
   // `npm run dev` runs this environment. Once `secrets` is defined,
