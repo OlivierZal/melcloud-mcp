@@ -413,20 +413,19 @@ the Homey id and the event name can start the Flow, which refreshes and
 does nothing more. It is a secret, never a var, called over https alone
 with no redirect followed, and no line names it, a failure's message
 included, which may hold it: a failure is written by its status or its
-error's name. A misspelled event is no failure: Homey's relay answers 200
-to an event no Flow listens to and 404 to an unknown Homey alone
-(measured 2026-12-22), so the README has the Flow itself looked at.
-Cloudflare's traces would: they record each outbound request with its
-whole address (`url.full`, measured on workerd in the review), and
-Cloudflare announces that a later compatibility date will turn them on
-with the logs. `wrangler.jsonc` keeps them off by name. Optional like the
-MELCloud credentials, the address is declared in `env.dev` alone, and a
-deployment without it tells nobody. Two other ways were weighed and left:
-a webhook of the app's own (Homey's cloud webhooks,
-`homey.cloud.createWebhook`), which builds an id and a secret into every
-build of the app and has every user's Homey listen for what one owner
-uses; and a Homey API key held here, able to drive every device of the
-Homey, where one Flow suffices.
+error's name. Cloudflare's traces would: they record each outbound
+request with its whole address (`url.full`, measured on workerd in the
+review), and Cloudflare announces that a later compatibility date will
+turn them on with the logs. `wrangler.jsonc` keeps them off by name. A
+misspelled event is no failure: Homey's relay answers 200 to an event no
+Flow listens to and 404 to an unknown Homey alone (measured 2026-12-22),
+so the README has the Flow itself looked at. Optional like the MELCloud
+credentials, the address is declared in `env.dev` alone, and a deployment
+without it tells nobody. Two other ways were weighed and left: a webhook
+of the app's own (Homey's cloud webhooks, `homey.cloud.createWebhook`),
+which builds an id and a secret into every build of the app and has every
+user's Homey listen for what one owner uses; and a Homey API key held
+here, able to drive every device of the Homey, where one Flow suffices.
 
 **The zone list is the MELCloud client's, the one com.melcloud shows.**
 One list over both accounts, a house both list under one name shown
