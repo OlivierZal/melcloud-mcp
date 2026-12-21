@@ -1,0 +1,143 @@
+# MELCloud connector for Claude
+
+A connector that lets Claude read and set your Mitsubishi Electric
+air-to-air units through your own MELCloud accounts: in a conversation,
+or from a Claude widget on your iPhone.
+
+You deploy it yourself, on your own Cloudflare account. Your MELCloud
+credentials stay there, and only you can sign in to it.
+
+## What Claude can do with it
+
+| Tool                     | What it does                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `list_ata_zones`         | Lists the zones that hold air-to-air units: buildings, floors, areas and single units.                  |
+| `get_ata_group_state`    | Reads what the units of a zone hold now: power, mode, target temperature, fan speed and vane positions. |
+| `update_ata_group_state` | Changes one or several of those settings on every unit of a zone at once.                               |
+
+A zone can be a whole building, a floor, an area or a single unit. A
+setting reads as `null` when the zone has no single value for it,
+typically because its units do not agree.
+
+A change only touches the settings you name, and the answer repeats what
+was asked. Each unit applies it within its own limits (a unit that cools
+holds no setpoint under 16 °C), which the next read shows. A setpoint
+under 16 °C asked together with a mode that can cool (`auto`, `cool`,
+`dry`) is refused before anything is sent.
+
+MELCloud Classic and MELCloud Home are both supported, together or
+alone. A house both accounts list under the same name appears once, as
+one zone over the units of both.
+
+## What you need
+
+- A Cloudflare account on the **Workers Paid** plan. One call costs more
+  CPU time than the free plan allows.
+- A GitHub account. It is how you prove who you are to the connector.
+- A MELCloud Classic account, a MELCloud Home account, or both.
+- Node.js 22 (22.23 or later), 24 (24.18 or later) or 26 (26.4 or later).
+- A GitHub token that can read packages, in `NODE_AUTH_TOKEN`: the
+  MELCloud client this connector is built on is published to GitHub
+  Packages.
+
+## Set it up
+
+Everything below is done once, and no file is edited: what is yours is
+given to Cloudflare as secrets. Replace `<subdomain>` with your account's
+`workers.dev` subdomain (Cloudflare dashboard, **Workers & Pages**).
+
+1. Install, with your GitHub token in `NODE_AUTH_TOKEN`, and sign in to
+   Cloudflare.
+
+   ```sh title="install"
+   npm ci
+   npx wrangler login
+   ```
+
+2. Create a GitHub OAuth app (GitHub, **Settings**, **Developer
+   settings**, **OAuth Apps**, **New OAuth App**):
+   - Homepage URL: `https://melcloud-mcp.<subdomain>.workers.dev`
+   - Authorization callback URL:
+     `https://melcloud-mcp.<subdomain>.workers.dev/callback`
+
+   Then generate a client secret for it.
+
+3. Give the connector its secrets. Each command asks for the value and
+   stores it at Cloudflare: nothing is written to a file. The first one
+   offers to create the Worker: accept.
+
+   ```sh title="secrets"
+   npx wrangler secret put GITHUB_CLIENT_ID
+   npx wrangler secret put GITHUB_CLIENT_SECRET
+   npx wrangler secret put SESSION_ENCRYPTION_KEY
+   npx wrangler secret put ALLOWED_GITHUB_USER_ID
+   npx wrangler secret put MCP_RESOURCE
+   ```
+
+   - `SESSION_ENCRYPTION_KEY` is a random value of your own. Generate it
+     with `openssl rand -base64 32`.
+   - `ALLOWED_GITHUB_USER_ID` is the numeric id of your GitHub account
+     (`gh api user --jq .id`). No other account can sign in.
+   - `MCP_RESOURCE` is `https://melcloud-mcp.<subdomain>.workers.dev/mcp`:
+     the connector's address exactly as you will type it into Claude.
+
+   Then the MELCloud accounts you use. Leave out the pair of an account
+   you do not have.
+
+   ```sh title="accounts"
+   npx wrangler secret put MELCLOUD_USERNAME
+   npx wrangler secret put MELCLOUD_PASSWORD
+   npx wrangler secret put MELCLOUD_HOME_USERNAME
+   npx wrangler secret put MELCLOUD_HOME_PASSWORD
+   ```
+
+4. Deploy. The first deploy creates the two stores the connector keeps
+   its state in.
+
+   ```sh title="deploy"
+   npm run deploy
+   ```
+
+## Connect it to Claude
+
+In Claude, open the connectors page (`claude.ai/customize/connectors`),
+choose **Add custom connector**, and enter
+`https://melcloud-mcp.<subdomain>.workers.dev/mcp`.
+
+Claude then sends you to the connector, which asks whether Claude may
+control your units, and to GitHub, where you sign in. Once back in Claude,
+the three tools are available. The connector asks again each time an app
+signs in.
+
+## Good to know
+
+- `list_ata_zones` says where each account stands: `signed_in`,
+  `signed_out` (MELCloud refused the sign-in, or did not answer in time)
+  or `not_configured` (its two secrets are not set). Only the zones of
+  an account that is signed in are listed, and the other account is
+  served meanwhile.
+- After MELCloud refuses a sign-in, the connector does not ask it again
+  for 15 minutes (2 hours when MELCloud itself asks to slow down), so
+  that your account is not locked. A corrected secret is tried at the
+  next call.
+- A change to a house that spans both accounts is sent to both. If one
+  refuses it, the answer names that account, and the other keeps the
+  change.
+- The connector knows nothing of what other apps hold for a unit: a unit
+  you protected from shutdown in the Homey app is switched off by a
+  power-off of its zone here.
+- A secret is changed with the same `npx wrangler secret put` command,
+  and is used from the next call on.
+- If a deploy reports that a store is missing, create it with
+  `npx wrangler kv namespace create OAUTH_KV` (then `SESSION_KV`) and add
+  the id it prints to that store's line in `wrangler.jsonc`.
+- To stop everything, delete the Worker in the Cloudflare dashboard, and
+  the OAuth app at GitHub.
+
+## Disclaimer
+
+This connector is not endorsed, verified or approved by Mitsubishi Electric Corporation. Mitsubishi cannot be held liable for any claims or damages that may occur when using this connector to control MELCloud devices.
+
+## License
+
+MIT

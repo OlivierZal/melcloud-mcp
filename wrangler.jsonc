@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "melcloud-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  // `nodejs_compat`: the MELCloud SDK imports `node:crypto` and
+  // `node:async_hooks`. `global_fetch_strictly_public`: the OAuth provider
+  // needs it to fetch a client's identity document (CIMD), the client
+  // registration Claude prefers.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // No id: `wrangler deploy` creates each store at the first deploy and
+  // finds it again at the next ones, so this file names nothing of the
+  // account it is deployed to.
+  "kv_namespaces": [
+    // The OAuth provider's own store: the binding name is the library's.
+    { "binding": "OAUTH_KV" },
+    // The MELCloud sessions, encrypted: tokens only, never a password.
+    { "binding": "SESSION_KV" },
+  ],
+  // Everything a deployment sets is a secret, the two values that are not
+  // confidential included: this file is public, and the same for everyone.
+  // A deploy is refused while one of these is missing. The MELCloud
+  // credentials are secrets too, and optional: an account whose two are
+  // left out is not opened.
+  "secrets": {
+    "required": [
+      // The numeric id of the one GitHub account allowed to sign in
+      // (`gh api user --jq .id`): an id survives a rename, a login does
+      // not. Empty, nobody is let in.
+      "ALLOWED_GITHUB_USER_ID",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      // The connector's URL exactly as it is typed into Claude, path
+      // included: access tokens are bound to it.
+      "MCP_RESOURCE",
+      "SESSION_ENCRYPTION_KEY",
+    ],
+  },
+  "observability": {
+    "enabled": true,
+    // The GitHub callback carries a one-time code and a state in its query.
+    "redact_query_string": true,
+  },
+  "dev": { "port": 8788 },
+}

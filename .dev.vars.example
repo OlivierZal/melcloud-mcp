@@ -1,0 +1,24 @@
+# The connector's secrets, for `npm run dev` on this machine: copy this
+# file to `.dev.vars`, which is never committed, and fill it in. Deployed,
+# the same names are set with `npx wrangler secret put`.
+
+# A random value of your own: `openssl rand -base64 32`.
+SESSION_ENCRYPTION_KEY=
+
+# The numeric id of the one GitHub account allowed to sign in.
+ALLOWED_GITHUB_USER_ID=
+
+# The GitHub OAuth app the sign-in goes through.
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+
+# The MELCloud accounts. An account whose two values are left empty is
+# not opened.
+MELCLOUD_USERNAME=
+MELCLOUD_PASSWORD=
+MELCLOUD_HOME_USERNAME=
+MELCLOUD_HOME_PASSWORD=
+
+# Access tokens are bound to this address: on this machine, the one the
+# local server answers on.
+MCP_RESOURCE=http://localhost:8788/mcp

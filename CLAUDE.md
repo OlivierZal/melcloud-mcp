@@ -1,0 +1,353 @@
+# CLAUDE.md
+
+A remote MCP server that gives Claude three tools over the air-to-air
+groups of MELCloud Classic and MELCloud Home, built on
+`@olivierzal/melcloud-api`. It is ONE Cloudflare Worker: an OAuth 2.1
+authorization server (`@cloudflare/workers-oauth-provider`) in front of
+one resource, the MCP endpoint (`@modelcontextprotocol/server`). Private
+and single-tenant: its owner deploys it on their own Cloudflare account,
+and one GitHub account may sign in. ESM only, `erasableSyntaxOnly`.
+
+The README speaks to the person who DEPLOYS the connector: what it gives,
+what it takes, the steps. It never explains how the connector is built or
+why (owner's rule, 2026-11-22, as in the family's other repositories):
+the reasons are this file's.
+
+It exists for a Claude widget (the iPhone twin of com.melcloud's
+air-to-air group widget): a widget holds no credential and reaches the
+outside through one connector, so MELCloud is reached through this one.
+
+## Commands
+
+- `npm run generate` writes `worker-configuration.d.ts`, the Worker's
+  environment and runtime types (`wrangler types`). The file is
+  generated and NOT committed: committed, every wrangler bump Dependabot
+  proposes would leave it stale, and a commit added to a Dependabot
+  branch is what the family's Sonar gate refuses. `prepare` writes it at
+  a local install; the CI installs without scripts, so `typecheck`
+  writes it itself.
+- `npm run typecheck` chains three things: `generate`, the main program
+  through the native TypeScript 7 compiler by its explicit path (never
+  shorten it, the family's reason holds here too), and
+  `tsconfig.declarations.json` (below). The lint is typed and reads the
+  generated file: in a tree that never ran `generate`, run `typecheck`
+  first, as the CI does.
+- `npm run lint` / `npm run lint:fix`, `npm run format` /
+  `npm run format:fix`.
+- `npm test` runs both suites; `npm run test:coverage` the Node suite
+  with the coverage bar. Neither leaves the machine.
+- `npm run deploy` deploys. It is the owner's act (their Cloudflare
+  account, a public address): never run it without their go.
+  `npm run deploy -- --dry-run --outdir <dir>` builds the production
+  bundle and deploys nothing.
+- The family's scripts apply as they are:
+  `bash node_modules/@olivierzal/configs/scripts/check-lock.sh` and
+  `…/check-declarations.sh`.
+
+## How a call runs
+
+`src/index.ts` is the Worker. The OAuth provider answers discovery,
+registration and the token endpoint itself; a request to `/mcp` with a
+valid token goes to the MCP handler, everything else to
+`src/auth-handler.ts` (the consent page, then the GitHub sign-in).
+
+A tool call (`src/mcp.ts`) opens both MELCloud accounts
+(`src/melcloud/clients.ts`), answers, and closes them whatever happened:
+
+1. Each account's session is read from KV and decrypted
+   (`session-store.ts`), and the SDK's `create()` resumes it or signs in
+   from the Worker's secrets, then lists the account's units once.
+2. The tool reads or writes through the SDK's facades (`targets.ts`
+   resolves a zone id to an `AtaGroup`, `group.ts` reads and writes it,
+   `vocabulary.ts` translates names and wire numbers).
+3. `close()` disposes the clients and writes a session back only when the
+   SDK changed it.
+
+Nothing outlives a call but the two KV entries. That is by design, not a
+shortcut: an isolate can be cold on every call, so no state is kept in
+memory, no periodic sync is armed (`syncIntervalMinutes: false`), and
+the registry is listed fresh each time.
+
+## Decisions, and what was measured
+
+**Credentials are secrets, sessions are tokens.** The MELCloud usernames
+and passwords exist only as Worker secrets. The SDK asks its setting
+manager for them and writes them back: `SessionStore` serves them from
+the secrets and DROPS what the SDK writes of them, so the KV entries
+(`melcloud:classic`, `melcloud:home`) hold session material only
+(a context key, tokens, an expiry, a sign-in pause), encrypted with
+AES-256-GCM under `SESSION_ENCRYPTION_KEY`.
+
+**A stored session is bound to its key and to its credentials.** Both
+are the cipher's additional authenticated data, stored nowhere. Under
+other credentials an entry reads as no session, never as an error. That
+is what makes a changed secret take effect at the next call: without it
+(found by review, reproduced), new credentials kept resuming the FORMER
+account's session, and a corrected password was not even tried while the
+SDK's sign-in pause, stored with the session, ran its course (15
+minutes, 2 hours after MELCloud's throttle). Under unchanged credentials
+that pause is kept, on purpose: it is what keeps a refused pair from
+locking the account. Rotating the encryption key costs one sign-in.
+
+**An account is served when it is signed in AND listed.** `signed_in`
+is that; `signed_out` is every other outcome for a configured account
+(the sign-in refused or throttled, MELCloud not answering in time, the
+store not answering); `not_configured` is an account whose two secrets
+are missing or empty. MELCloud Classic needs the second half stated:
+its client reads authenticated as soon as it holds a context key, over
+a listing that failed, so the account would read signed in with no zone,
+and a zone id would be answered "no such zone" where the truth is that
+MELCloud did not answer. The listing's success is read off the SDK's
+`onSyncComplete`, which a failed listing never fires. MELCloud Home's
+client only reads authenticated once its listing gave an identity (or
+for an account with no home, which has nothing to list).
+
+**One account's trouble is its own.** Each account is given
+`OPEN_TIMEOUT_MS` (6 s, `src/environment.ts`) to open, out of the 12 s a
+call may last (`CALL_TIMEOUT_MS`, `src/mcp.ts`; a widget gives a
+connector 15 s). Past it the account's own requests are ended and it is
+not served this time; the other keeps the call's signal and the rest of
+its time. Before that (found by review, reproduced), the SDK's retries
+on a service that was down ran until the call's single signal fired, so
+the healthy account opened with a dead signal and every request the tool
+then made of it was refused. Whatever opening an account throws is
+logged and contained the same way, and a session that cannot be written
+back is logged, never turned into the failure of a call that was served.
+
+**The tools have no implicit target, and only a listed zone is one.**
+`get_ata_group_state` and `update_ata_group_state` take a zone id,
+always: the owner's verdict for the Homey widget (com.melcloud,
+2026-11), carried over. A widget lists the zones first, the person picks
+one, and the widget remembers it; `includeZones` lets a read bring the
+list back in the same call. An id resolves only if the zone list gives
+it NOW: another spelling of a number (`buildings_01`), a zone MELCloud
+knows that holds no air-to-air unit, a unit of another kind, and the
+Classic half of a merged house (one entry per house, the owner's rule)
+all name nothing.
+
+**Names, not numbers.** The tools speak `heat`, `very_fast`, `swing`
+where MELCloud's group state speaks numbers: `vocabulary.ts` holds the
+lists, and its suite holds their names to the SDK's own constants, so a
+value the SDK gains fails a test here. `silent` is left out of the fan
+speeds: a group never reads it and no unit takes it from a group write.
+A `null` field has no single value: the units disagree, or one holds a
+value the lists do not name.
+
+**A write is the SDK's group write, and nothing around it.** The
+owner's rule for MELCloud Classic (2026-11-23) holds here: one POST, its
+answer suffices, no read before or after. So the tool answers with what
+was ASKED (`requested`), never with what the units hold: a unit keeps a
+setting within its own limits (the SDK raises a cooling unit's setpoint
+to 16), and a setting it already holds is not sent at all. A widget
+shows `requested` at once, as the Homey widget shows what it sent, and a
+later read shows the units' verdict. One rule of the Homey widget is
+carried to the tool: a mode that can cool (`auto`, `cool`, `dry`), when
+the change names one, refuses a setpoint under 16 named with it, the
+floor following the mode the person CHOSE. A setpoint named alone is
+left to the units, the zone's mode being theirs to know: reading it
+first would be a read around a write. A merged house is written on both
+accounts at once, without rollback: a failure names its account
+(`failures.ts`), and the other keeps the change.
+
+**What Homey holds stays in Homey.** "Disable shutdown from Homey" is a
+setting of the Homey app's devices: there, a unit that carries it stops
+a group power-off before anything is sent. The connector does not know
+it, and a power-off of its zone switches that unit off. Stated in the
+README; nothing here can carry it.
+
+**The zone list is com.melcloud's, rule for rule.** `zones.ts` is a port
+of the Homey app's `public/zones.mts`: one list over both accounts, a
+house both list under one name shown once, namesakes that cannot be
+paired tagged `[Classic]` / `[Home]`. The two files are TWINS and change
+together (the family's propagation rule). Two hosts now make the same
+decision, which is the bar for moving it into melcloud-api: not done,
+the owner's call.
+
+**One GitHub account, named by its numeric id.** A login can be renamed
+and taken up by someone else; an id cannot. `ALLOWED_GITHUB_USER_ID`
+ships EMPTY, which lets nobody in: a deployment that forgets it fails
+closed, where a shipped id would let its author in. The allow-list is
+checked BEFORE a grant is stored (no grant ever exists for another
+account) and again on every request (a grant issued before the
+configuration changed stops working). GitHub is asked for no scope, with
+PKCE, and its token is used for one read and kept nowhere. GitHub out of
+reach is told to the client as `server_error` and logged, not thrown.
+
+**Consent is asked every time.** The provider can remember an approval
+in a signed cookie; the connector does not use it. A client signs in
+again rarely (its tokens renew themselves), and a remembered approval
+let a later request for the same client go through with no page (found
+by review, reproduced): for an app on the person's own computer, which
+anyone can pose as by listening on its port, the page is the only check
+that they started the sign-in. It also removes a secret from the setup.
+Everything a client states about itself is escaped before it meets the
+page.
+
+**A deployment edits no file.** The repository is public and the same
+for everyone, so `wrangler.jsonc` names nothing of the account it is
+deployed to. Everything a deployment sets is a Worker secret, the two
+values that are not confidential included (`MCP_RESOURCE`,
+`ALLOWED_GITHUB_USER_ID`): `secrets.required` lists them, so a deploy is
+refused while one is missing and their types are generated. The two KV
+bindings carry no id: wrangler creates each namespace at the first
+deploy and finds it again afterwards (its automatic provisioning, on by
+default in 4.173). That last point is read in wrangler and NOT verified
+here, a deploy being the owner's: the README says what to do if a deploy
+asks for a namespace.
+
+**`MCP_RESOURCE` must be the deployed address, exactly.** Access tokens
+are bound to it. Measured under `wrangler dev` (2026-12-21): a request
+to another host than the configured one gets a `401` with no
+`resource_metadata` pointer and a `404` on the metadata document, so a
+client cannot even start. A custom domain takes a new `MCP_RESOURCE` and
+a new callback URL at GitHub, nothing else: the provider's other
+endpoints answer on whatever host reaches the Worker.
+
+**No time zone is configured.** The SDK reads MELCloud Classic's session
+expiry, a wall clock, in its client's time zone, the host's when unset:
+UTC on a Worker. That reads the expiry a few hours off at most, which
+costs one sign-in a little early or one request answered `401` and
+replayed by the SDK. A configured zone bought nothing more, and a value
+that is not an IANA name made the expiry unreadable, so that every
+request signed in again (found by review, reproduced).
+
+**Logs keep failures only.** `src/logger.ts` binds the SDK's `error`
+lines, and the connector's own, to `console.error` (Workers Logs) and
+drops the SDK's `log` lines. A line names a unit by type and id, never
+by a name a person typed. Known noise, measured 2026-12-21: the SDK
+reports a unit that stopped communicating once per client, and a client
+lives one call, so each call logs one line per silent unit (six on the
+owner's account that day). They are true, and left as they are.
+
+**The Workers Free plan does not hold a call.** Measured 2026-12-21 on
+the owner's two accounts (25 zones), read-only, under Node 22.23 on an
+Apple-silicon laptop: a call that resumes its sessions spends 25 to 89 ms
+of CPU opening the accounts (two listings validated by the SDK) and 5 to
+14 ms on a group read; the first call, which signs in, 320 to 450 ms.
+The free plan allows 10 ms per request. The same call takes about 250 ms
+of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
+signs in). The production bundle is 2.4 MiB, 496 KiB compressed.
+
+**Not verified, because it takes a deployment:** the creation of the
+two KV namespaces by the first deploy; the CPU time on Workers itself
+(Workers Logs shows it per invocation); MELCloud Home's sign-in
+from Cloudflare's addresses (it runs on the runtime, in
+`tests/worker/home.test.ts`, against a stand-in: whether AWS Cognito
+treats those addresses differently is not known; if it refuses them the
+account reads `signed_out` and MELCloud Classic is still served);
+GitHub's and Claude's own behaviour against the deployed endpoint; two
+concurrent calls renewing one session (KV has no compare-and-swap, the
+last writer wins, and a write that fails is logged).
+
+## Tests
+
+Two vitest projects (`vitest.config.ts`).
+
+- `unit` runs on Node and holds the family's 100 % bar over
+  `src/melcloud/**`, `src/github.ts` and `src/props.ts`. The MELCloud
+  layer is exercised through the REAL SDK over a stand-in for both
+  services at the level of `fetch` (`tests/wire.ts`): a mock of the SDK
+  would prove nothing of what the SDK does with these calls. The
+  stand-in holds units and a building that are NOT air-to-air, refuses a
+  request whose signal has fired as `fetch` does, and can fail a
+  listing, stay silent, or have its store fail: what the outage suite
+  (`tests/unit/outages.test.ts`) stands on.
+- `worker` runs inside workerd, the runtime the connector is deployed
+  on: the OAuth flow end to end (registration, consent, a stand-in for
+  GitHub, the token, then the tools), MELCloud Home's sign-in hop by
+  hop, and what the SDK asks of its runtime (timers). The Worker's shell
+  (`index.ts`, `auth-handler.ts`, `mcp.ts`, `environment.ts`,
+  `logger.ts`) is covered there by behaviour and is outside the coverage
+  bar: the family's v8 coverage does not run inside workerd. Its KV is
+  shared by the tests of a file: an assertion on what is stored names
+  its own keys.
+
+The suites' secrets (`tests/secrets.ts`) open nothing. A probe against
+the real services is an investigation, never a test: it runs with
+`node --env-file=<the SDK's .env>`, reads only, and prints no name.
+
+The first independent review (2026-12-21, two readers, fourteen
+findings, one of them high) is where the outage budget, the readiness
+rule, the session binding, `requested`, the listed-zone rule and the
+consent verdict come from. Each was reproduced by a test seen red before
+its fix.
+
+## Tooling boundary (@olivierzal/configs)
+
+The family's `library` preset, prettier config, `tsconfig/library` base
+and `coverageDefaults`, at an exact pin. A Worker is not a published
+library, and the preset's own doctrine is that a repository fits one of
+the two families through its options: this one does, with the overlays
+below. Re-count this ledger whenever `eslint.config.ts` changes.
+
+- `entryPointFiles: ['src/index.ts']`: the runtime loads it by its path.
+- Three `wireNamingEntries` on four `wireNamingFiles`: the Worker's
+  environment names (UPPER_SNAKE, as wrangler and the OAuth provider
+  spell them), the OAuth and RFC 9728 parameters (snake_case), and
+  MELCloud Classic's six group-state fields, enumerated.
+- `import-x/core-modules: ['cloudflare:workers']`: a module of the
+  runtime, with no path on disk, which is what the setting is for.
+- `import-x/no-default-export` off on `src/index.ts`: a Worker IS its
+  module's default export.
+- `no-console` with `allow: ['error']` on `src/logger.ts`: `console` is
+  the runtime's only log sink, bound in that one module.
+- `package-json/require-types` off on the manifest: a Worker is deployed,
+  never imported.
+
+The manifest is named `@olivierzal/melcloud-mcp` because the preset's
+fixer scopes a private manifest; the Worker's own name is wrangler's
+(`melcloud-mcp`).
+
+**Declaration files.** The program loads two of this repository's:
+the generated `worker-configuration.d.ts` and `src/main-module.d.ts`.
+`skipLibCheck` silences every diagnostic inside both, and it had: the
+generated file names the Worker's module by an import without its
+extension, which `nodenext` does not resolve, so `exports` of
+`cloudflare:workers` read as `any` in every Worker test, unreported
+(found 2026-12-20 by the typed lint, not by the compiler). Hence
+`--include-main-module false`, the module's shape stated by hand in
+`src/main-module.d.ts`, the real module held to it by
+`tests/types/main-module.ts`, and the family's second program,
+`tsconfig.declarations.json`, over the two files alone. That program
+departs from the main one on three options, each for a reason: `types:
+[]`, because Node's types and the runtime's declare the same globals and
+cannot be checked together (145 errors, measured); and `module:
+preserve` with `moduleResolution: bundler`, because the runtime's types
+write `export =` in an ambient module, which `nodenext` refuses in a
+package of type `module`. A witness was seen red: an unresolved name in
+`src/main-module.d.ts` fails that program.
+
+**Dependencies.** The four runtime dependencies are exact pins. The
+lock was built under the family's seven-day cooldown and passes
+`check-lock.sh`; its three prereleases come from wrangler's own tree.
+`@modelcontextprotocol/server` is used directly (`createMcpHandler`):
+Cloudflare's `agents` package was tried and left, for the weight of what
+it brings.
+
+## Process
+
+Public repository, `OlivierZal/melcloud-mcp`, with the family's process:
+Conventional Commits PR titles (the squash commit IS the title), suites
+green before push, review before merge, docs updated in the same pull
+request. Deploying is the owner's act and no workflow does it.
+
+Four workflows are stubs over the family's reusables in
+OlivierZal/configs, pinned `@<sha> # vX.Y.Z` at the version of the
+`@olivierzal/configs` npm pin (`check-pins.sh` holds the pair): `ci`,
+`dependency-review`, `pr-title`, `zizmor`, plus the `dependabot` lane.
+What the family carries elsewhere and is NOT wired here yet, each
+waiting on something only the owner can set:
+
+- Sonar: no `sonar-project.properties` and no `SONAR_TOKEN`, which the
+  family's gate reads as a repository that opted out. Wiring it takes
+  the SonarCloud project, the token as a secret, then the properties
+  file, in that order (a properties file without the token fails the
+  gate, by design).
+- The three Claude workflows (`claude`, `claude-code-review`,
+  `claude-issue-triage`): they need `CLAUDE_CODE_OAUTH_TOKEN`.
+- Dependabot's read of the `@olivierzal` packages: the
+  `MY_GITHUB_PERSONAL_TOKEN` Dependabot secret `.github/dependabot.yml`
+  names. Until it is set, its npm updates cannot resolve the tree.
+- The ruleset and the merge settings of the siblings (required checks,
+  squash on the pull request's title, auto-merge for the Dependabot
+  lane).

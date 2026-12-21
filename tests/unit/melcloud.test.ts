@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  type Melcloud,
+  type MelcloudOptions,
+  openMelcloud,
+  toCredentials,
+} from '../../src/melcloud/clients.ts'
+import { readAtaGroup, writeAtaGroup } from '../../src/melcloud/group.ts'
+import {
+  type KeyValueStore,
+  createCipher,
+} from '../../src/melcloud/session-store.ts'
+import { listAtaZones, ZoneNotFoundError } from '../../src/melcloud/targets.ts'
+import { TEST_ENCRYPTION_KEY } from '../secrets.ts'
+import {
+  type WireOptions,
+  type WireRequest,
+  createMemoryStore,
+  seedHomeSession,
+  stageWire,
+  toTestOptions,
+} from '../wire.ts'
+
+const HOUSE = 'mergedBuildings_1_building-1'
+
+const WRITE_PATHS = new Set([
+  '/Mitsubishi.Wifi.Client/Group/SetAta',
+  '/monitor/ataunit/unit-1',
+])
+
+// Both accounts, MELCloud Home already holding a session, over the
+// stand-in wire: what a request finds once the connector is set up.
+const stage = async (
+  options: WireOptions = {},
+  overrides: Partial<MelcloudOptions> = {},
+): Promise<{
+  readonly entries: Map<string, string>
+  readonly melcloud: Melcloud
+  readonly requests: WireRequest[]
+  readonly store: KeyValueStore
+}> => {
+  const requests = stageWire(options)
+  const { entries, store } = createMemoryStore()
+  await seedHomeSession(store)
+  const melcloud = await openMelcloud(
+    toTestOptions(store, overrides),
+    AbortSignal.timeout(5000),
+  )
+  return { entries, melcloud, requests, store }
+}
+
+const toWrites = (requests: readonly WireRequest[]): WireRequest[] =>
+  requests.filter(({ path }) => WRITE_PATHS.has(path))
+
+describe('the MELCloud accounts of a request', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    { isConfigured: true, password: 'a-password', username: 'someone' },
+    { isConfigured: false, password: 'a-password', username: undefined },
+    { isConfigured: false, password: undefined, username: 'someone' },
+    { isConfigured: false, password: undefined, username: undefined },
+    { isConfigured: false, password: 'a-password', username: '' },
+    { isConfigured: false, password: '', username: 'someone' },
+  ])(
+    'should take an account as configured only when both its secrets are set: %j',
+    ({ isConfigured, password, username }) => {
+      expect(toCredentials(username, password) !== null).toBe(isConfigured)
+    },
+  )
+
+  it('should list a house both accounts name alike once, over the units of both', async () => {
+    const { melcloud } = await stage()
+
+    expect(melcloud.accounts).toStrictEqual({
+      classic: 'signed_in',
+      home: 'signed_in',
+    })
+    expect(listAtaZones(melcloud)).toStrictEqual([
+      { id: HOUSE, level: 0, name: 'Domicile' },
+      { id: 'devices_12', level: 1, name: 'Bureau' },
+      { id: 'homeDevices_unit-1', level: 1, name: 'Chambre' },
+      { id: 'devices_11', level: 1, name: 'Salon' },
+    ])
+  })
+
+  it('should list each account its own building when the names differ', async () => {
+    const { melcloud } = await stage({ homeBuildingName: 'Chalet' })
+
+    expect(listAtaZones(melcloud)).toStrictEqual([
+      { id: 'homeBuildings_building-1', level: 0, name: 'Chalet' },
+      { id: 'homeDevices_unit-1', level: 1, name: 'Chambre' },
+      { id: 'buildings_1', level: 0, name: 'Domicile' },
+      { id: 'devices_12', level: 1, name: 'Bureau' },
+      { id: 'devices_11', level: 1, name: 'Salon' },
+    ])
+  })
+
+  it('should leave out an account no credentials are given for', async () => {
+    const { melcloud, requests } = await stage({}, { home: null })
+
+    expect(melcloud.accounts.home).toBe('not_configured')
+    expect(listAtaZones(melcloud).map(({ id }) => id)).toStrictEqual([
+      'buildings_1',
+      'devices_12',
+      'devices_11',
+    ])
+    expect(requests.map(({ path }) => path)).not.toContain('/context')
+  })
+
+  it('should read an account MELCloud refuses as signed out, the other one served', async () => {
+    const { melcloud } = await stage({
+      classicLogin: { ErrorId: 1, LoginData: null },
+    })
+
+    expect(melcloud.accounts).toStrictEqual({
+      classic: 'signed_out',
+      home: 'signed_in',
+    })
+    expect(listAtaZones(melcloud).map(({ id }) => id)).toStrictEqual([
+      'homeBuildings_building-1',
+      'homeDevices_unit-1',
+    ])
+  })
+
+  it('should read a Classic building by name, a mixed field as null, with the modes of the units that are on', async () => {
+    const { melcloud } = await stage({ homeBuildingName: 'Chalet' })
+
+    await expect(readAtaGroup(melcloud, 'buildings_1')).resolves.toStrictEqual({
+      memberModes: ['heat'],
+      state: {
+        fanSpeed: 'moderate',
+        operationMode: null,
+        power: null,
+        setTemperature: 24,
+        vaneHorizontal: 'auto',
+        vaneVertical: 'auto',
+      },
+      zoneId: 'buildings_1',
+    })
+  })
+
+  it('should read a single unit of each account', async () => {
+    const { melcloud } = await stage()
+
+    await expect(
+      readAtaGroup(melcloud, 'homeDevices_unit-1'),
+    ).resolves.toMatchObject({
+      memberModes: ['heat'],
+      state: { operationMode: 'heat', power: true, setTemperature: 21 },
+    })
+    await expect(readAtaGroup(melcloud, 'devices_12')).resolves.toMatchObject({
+      memberModes: [],
+      state: { operationMode: 'cool', power: false },
+    })
+  })
+
+  it('should read a merged house as one group, null wherever its two accounts differ', async () => {
+    const { melcloud } = await stage()
+
+    await expect(readAtaGroup(melcloud, HOUSE)).resolves.toStrictEqual({
+      memberModes: ['heat', 'heat'],
+      state: {
+        fanSpeed: null,
+        operationMode: null,
+        power: null,
+        setTemperature: null,
+        vaneHorizontal: 'auto',
+        vaneVertical: 'auto',
+      },
+      zoneId: HOUSE,
+    })
+  })
+
+  it('should write a Classic zone in one request and read nothing around it', async () => {
+    const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
+    const sentBefore = requests.length
+
+    await writeAtaGroup(melcloud, 'buildings_1', {
+      operationMode: 'cool',
+      setTemperature: 22.5,
+    })
+
+    expect(requests.slice(sentBefore)).toStrictEqual([
+      {
+        body: {
+          Specification: { BuildingID: 1 },
+          State: { OperationMode: 3, SetTemperature: 22.5 },
+        },
+        method: 'POST',
+        path: '/Mitsubishi.Wifi.Client/Group/SetAta',
+      },
+    ])
+  })
+
+  it('should write a merged house to both accounts', async () => {
+    const { melcloud, requests } = await stage()
+
+    await writeAtaGroup(melcloud, HOUSE, { power: false })
+
+    expect(
+      toWrites(requests).map(({ method, path }) => `${method} ${path}`),
+    ).toStrictEqual([
+      'POST /Mitsubishi.Wifi.Client/Group/SetAta',
+      'PUT /monitor/ataunit/unit-1',
+    ])
+  })
+
+  it('should name the account of a merged house that did not take a change', async () => {
+    const { melcloud } = await stage({ homeWriteStatus: 500 })
+
+    await expect(
+      writeAtaGroup(melcloud, HOUSE, { power: false }),
+    ).rejects.toThrow(/^MELCloud Home: /v)
+  })
+
+  it('should say what MELCloud Classic refuses of a change', async () => {
+    const { melcloud } = await stage({
+      classicWrite: {
+        AttributeErrors: { SetTemperature: ['Invalid value'] },
+        Success: false,
+      },
+      homeBuildingName: 'Chalet',
+    })
+
+    await expect(
+      writeAtaGroup(melcloud, 'buildings_1', { setTemperature: 22 }),
+    ).rejects.toThrow(/Invalid value/v)
+  })
+
+  it.each([
+    'buildings_99',
+    'devices_99',
+    'floors_1',
+    'areas_1',
+    'homeBuildings_nowhere',
+    'homeDevices_nothing',
+    'mergedBuildings_1_elsewhere',
+    'rooms_1',
+    'nonsense',
+    '',
+  ])('should refuse the zone id %j, which names no zone', async (zoneId) => {
+    const { melcloud } = await stage()
+
+    await expect(readAtaGroup(melcloud, zoneId)).rejects.toThrow(
+      ZoneNotFoundError,
+    )
+  })
+
+  it('should keep the session it was given, encrypted, and nothing else', async () => {
+    const { entries, melcloud, store } = await stage()
+
+    await melcloud.close()
+
+    const cipher = await createCipher(TEST_ENCRYPTION_KEY)
+    const { classic } = toTestOptions(store)
+    const stored = entries.get('melcloud:classic') ?? ''
+
+    expect(stored).not.toContain('context')
+    // Read as the store itself does: under its key and its credentials.
+    await expect(
+      cipher.decrypt(
+        stored,
+        JSON.stringify([
+          'melcloud:classic',
+          classic?.username,
+          classic?.password,
+        ]),
+      ),
+    ).resolves.toBe(
+      JSON.stringify({ contextKey: 'context', expiry: '2099-12-31T00:00:00' }),
+    )
+  })
+
+  it('should resume a stored session without signing in again', async () => {
+    const first = await stage()
+    await first.melcloud.close()
+    const requests = stageWire()
+    const { store } = createMemoryStore()
+    for (const [key, value] of first.entries) {
+      // eslint-disable-next-line no-await-in-loop -- two entries, one store
+      await store.put(key, value)
+    }
+
+    const melcloud = await openMelcloud(
+      toTestOptions(store, { home: null }),
+      AbortSignal.timeout(5000),
+    )
+
+    expect(melcloud.accounts.classic).toBe('signed_in')
+    expect(requests.map(({ path }) => path)).toStrictEqual([
+      '/Mitsubishi.Wifi.Client/User/ListDevices',
+    ])
+  })
+})

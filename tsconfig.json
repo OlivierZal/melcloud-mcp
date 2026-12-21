@@ -1,0 +1,5 @@
+{
+  "compilerOptions": { "noEmit": true },
+  "extends": "@olivierzal/configs/tsconfig/library",
+  "include": ["*.config.ts", "src", "tests", "worker-configuration.d.ts"]
+}

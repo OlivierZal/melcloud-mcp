@@ -1,0 +1,53 @@
+{
+  "name": "@olivierzal/melcloud-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MELCloud connector for Claude: a remote MCP server over @olivierzal/melcloud-api, on Cloudflare Workers",
+  "homepage": "https://github.com/OlivierZal/melcloud-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/OlivierZal/melcloud-mcp/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OlivierZal/melcloud-mcp.git"
+  },
+  "license": "MIT",
+  "author": "Olivier Zalmanski",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "format": "prettier . --check",
+    "format:fix": "prettier . --write",
+    "generate": "wrangler types --strict-vars false --include-main-module false",
+    "lint": "node --max-old-space-size=8192 ./node_modules/eslint/bin/eslint.js .",
+    "lint:fix": "npm run lint -- --fix",
+    "prepare": "npm run generate",
+    "test": "vitest run",
+    "test:coverage": "vitest run --project unit --coverage",
+    "typecheck": "npm run generate && node ./node_modules/@typescript/native/bin/tsc --noEmit && node ./node_modules/@typescript/native/bin/tsc -p tsconfig.declarations.json"
+  },
+  "prettier": "@olivierzal/configs/prettier",
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@olivierzal/melcloud-api": "62.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.11.3",
+    "@olivierzal/configs": "10.1.0",
+    "@types/node": "^26.1.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
+    "@vitest/coverage-v8": "^5.0.0",
+    "eslint": "~10.17.0",
+    "jiti": "^2.7.0",
+    "prettier": "^3.9.6",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.0.0",
+    "wrangler": "4.173.1"
+  },
+  "engines": {
+    "node": "^22.23.0 || ^24.18.0 || >=26.4.0"
+  }
+}

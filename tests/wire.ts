@@ -1,0 +1,544 @@
+import type { Logger } from '@olivierzal/melcloud-api'
+import { vi } from 'vitest'
+
+import type { MelcloudOptions } from '../src/melcloud/clients.ts'
+import {
+  type KeyValueStore,
+  createCipher,
+  SessionStore,
+} from '../src/melcloud/session-store.ts'
+import { TEST_ENCRYPTION_KEY } from './secrets.ts'
+
+// A stand-in for MELCloud's two services, at the level of `fetch`: the
+// SDK under test is the real one, signing in, listing and writing against
+// answers shaped like the wire's.
+
+/**
+ * What a scenario changes on the stand-in's answers.
+ */
+export interface WireOptions {
+  readonly classicGroupState?: Readonly<Record<string, unknown>>
+  readonly classicGroupStatus?: number
+  readonly classicListingStatus?: number
+  readonly classicLogin?: Readonly<Record<string, unknown>>
+  readonly classicWrite?: Readonly<Record<string, unknown>>
+  readonly homeBuildingName?: string
+  readonly homeContextStatus?: number
+  readonly homeSignInStatus?: number
+  readonly homeWriteStatus?: number
+  readonly isClassicSilent?: boolean
+  readonly isHomeSilent?: boolean
+}
+
+/**
+ * A request the SDK sent to the stand-in.
+ */
+export interface WireRequest {
+  readonly body: unknown
+  readonly method: string
+  readonly path: string
+}
+
+const CLASSIC_ORIGIN = 'https://app.melcloud.com'
+
+const HOME_ORIGIN = 'https://mobile.bff.melcloudhome.com'
+
+const HOME_AUTH_ORIGIN = 'https://auth.melcloudhome.com'
+
+const COGNITO_ORIGIN =
+  'https://live-melcloudhome.auth.eu-west-1.amazoncognito.com'
+
+const HTTP_FOUND = 302
+
+const HTTP_OK = 200
+
+// A unit of building 1 unless the header says otherwise: what the listing
+// names it by, then what it holds.
+const classicUnit = (
+  header: Readonly<Record<string, unknown>> & {
+    readonly DeviceID: number
+    readonly DeviceName: string
+  },
+  state: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> => ({
+  AreaID: null,
+  BuildingID: 1,
+  Device: {
+    ActualFanSpeed: 3,
+    EffectiveFlags: 0,
+    ErrorCode: 8000,
+    ErrorMessages: '',
+    FanSpeed: 3,
+    HasAutomaticFanSpeed: true,
+    HasError: false,
+    HasHalfDegreeIncrements: true,
+    MaxTempAutomatic: 31,
+    MaxTempCoolDry: 31,
+    MaxTempHeat: 31,
+    MinTempAutomatic: 16,
+    MinTempCoolDry: 16,
+    MinTempHeat: 10,
+    Offline: false,
+    OperationMode: 1,
+    OutdoorTemperature: 20,
+    Power: true,
+    RoomTemperature: 22,
+    SetTemperature: 24,
+    VaneHorizontalDirection: 0,
+    VaneVerticalDirection: 0,
+    WifiSignalStrength: -50,
+    ...state,
+  },
+  FloorID: null,
+  Type: 0,
+  ...header,
+})
+
+const classicBuilding = (
+  id: number,
+  name: string,
+  devices: readonly Record<string, unknown>[],
+): Record<string, unknown> => ({
+  FPDefined: true,
+  FPEnabled: false,
+  FPMaxTemperature: 16,
+  FPMinTemperature: 4,
+  HMDefined: false,
+  HMEnabled: false,
+  HMEndDate: null,
+  HMStartDate: null,
+  ID: id,
+  Location: 10,
+  Name: name,
+  Structure: { Areas: [], Devices: devices, Floors: [] },
+  TimeZone: 0,
+})
+
+// "Domicile" holds two air-to-air units, one heating, one cooling and
+// switched off, and an air-to-water one. "Garage" holds an air-to-water
+// unit alone: no zone of this connector.
+const CLASSIC_LISTING = [
+  classicBuilding(1, 'Domicile', [
+    classicUnit({ DeviceID: 11, DeviceName: 'Salon' }),
+    classicUnit(
+      { DeviceID: 12, DeviceName: 'Bureau' },
+      { OperationMode: 3, Power: false },
+    ),
+    classicUnit({ DeviceID: 13, DeviceName: 'Ballon', Type: 1 }),
+  ]),
+  classicBuilding(2, 'Garage', [
+    classicUnit({
+      BuildingID: 2,
+      DeviceID: 21,
+      DeviceName: 'Chaudière',
+      Type: 1,
+    }),
+  ]),
+]
+
+const CLASSIC_GROUP_STATE = {
+  FanSpeed: 3,
+  OperationMode: 0,
+  Power: null,
+  SetTemperature: 24,
+  VaneHorizontalDirection: 0,
+  VaneHorizontalSwing: false,
+  VaneVerticalDirection: 0,
+  VaneVerticalSwing: false,
+}
+
+const homeCapabilities = {
+  hasAirDirection: true,
+  hasAutomaticFanSpeed: true,
+  hasAutoOperationMode: true,
+  hasCoolOperationMode: true,
+  hasDemandSideControl: true,
+  hasDryOperationMode: true,
+  hasEnergyConsumedMeter: true,
+  hasExtendedTemperatureRange: true,
+  hasHalfDegreeIncrements: true,
+  hasHeatOperationMode: true,
+  hasStandby: true,
+  hasSwing: true,
+  isLegacyDevice: false,
+  isMultiSplitSystem: false,
+  maxTempAutomatic: 31,
+  maxTempCoolDry: 31,
+  maxTempHeat: 31,
+  minTempAutomatic: 16,
+  minTempCoolDry: 16,
+  minTempHeat: 10,
+  numberOfFanSpeeds: 5,
+  supportsWideVane: false,
+}
+
+const homeWaterCapabilities = {
+  ftcModel: 3,
+  hasBoiler: true,
+  hasDemandSideControl: true,
+  hasDualRoomTemperature: false,
+  hasEstimatedEnergyConsumption: true,
+  hasEstimatedEnergyProduction: true,
+  hasHalfDegrees: true,
+  hasHeatZone1: true,
+  hasHeatZone2: false,
+  hasHotWater: false,
+  hasMeasuredEnergyConsumption: false,
+  hasMeasuredEnergyProduction: false,
+  hasThermostatZone1: true,
+  hasThermostatZone2: false,
+  hasWirelessRemote: true,
+  hasZone2: false,
+  immersionHeaterCapacity: 0,
+  maxHeatOutput: 0,
+  maxImportPower: 0,
+  maxSetTankTemperature: 60,
+  maxSetTemperature: 30,
+  minSetTankTemperature: 40,
+  minSetTemperature: 10,
+  refridgerentAddress: 0,
+  temperatureIncrement: 0.5,
+  temperatureIncrementOverride: '2',
+  temperatureUnit: '',
+}
+
+// One Home building with one air-to-air unit, heating at 21, and one
+// air-to-water unit, never a zone of this connector.
+const toHomeContext = (buildingName: string): Record<string, unknown> => ({
+  buildings: [
+    {
+      airToAirUnits: [
+        {
+          capabilities: homeCapabilities,
+          connectedInterfaceIdentifier: 'FE0000060403388D3DFFFE000000000000',
+          connectedInterfaceType: 'fourthGenWifi',
+          displayIcon: 'Bedroom',
+          frostProtection: null,
+          givenDisplayName: 'Chambre',
+          holidayMode: null,
+          id: 'unit-1',
+          isConnected: true,
+          isInError: false,
+          overheatProtection: null,
+          rssi: -50,
+          schedule: [],
+          scheduleEnabled: false,
+          settings: [
+            { name: 'Power', value: 'True' },
+            { name: 'OperationMode', value: 'Heat' },
+            { name: 'SetTemperature', value: '21' },
+            { name: 'SetFanSpeed', value: 'Auto' },
+            { name: 'VaneHorizontalDirection', value: 'Auto' },
+            { name: 'VaneVerticalDirection', value: 'Auto' },
+            { name: 'RoomTemperature', value: '20' },
+          ],
+          systemId: null,
+          timeZone: 'Europe/Paris',
+          unitSettings: null,
+        },
+      ],
+      airToWaterUnits: [
+        {
+          capabilities: homeWaterCapabilities,
+          displayIcon: 'Office',
+          frostProtection: null,
+          ftcModel: 'ftC6',
+          givenDisplayName: 'Ballon',
+          holidayMode: null,
+          id: 'unit-2',
+          isConnected: true,
+          isInError: false,
+          macAddress: 'FE0000060403388D3DFFFE000000000001',
+          overheatProtection: null,
+          rssi: -55,
+          schedule: [],
+          scheduleEnabled: false,
+          settings: [],
+          timeZone: 'Europe/Paris',
+        },
+      ],
+      id: 'building-1',
+      name: buildingName,
+      timezone: 'Europe/Paris',
+    },
+  ],
+  country: 'FR',
+  email: 'someone@example.com',
+  firstname: 'Some',
+  guestBuildings: [],
+  id: 'user-1',
+  language: 'fr',
+  lastname: 'One',
+  numberOfBuildingsAllowed: 2,
+  numberOfDevicesAllowed: 10,
+  numberOfGuestDevicesAllowed: 10,
+  numberOfGuestUsersAllowedPerUnit: 5,
+  scenes: [],
+})
+
+const toJson = (data: unknown, status = HTTP_OK): Response =>
+  Response.json(data, { status })
+
+const readBody = (body: unknown): unknown => {
+  if (typeof body !== 'string') {
+    return null
+  }
+  try {
+    return JSON.parse(body)
+  } catch {
+    return body
+  }
+}
+
+const answerClassic = (path: string, options: WireOptions): Response => {
+  switch (path) {
+    case '/Mitsubishi.Wifi.Client/Group/Get': {
+      return toJson(
+        {
+          Data: {
+            Group: {
+              Specification: { BuildingID: 1 },
+              State: { ...CLASSIC_GROUP_STATE, ...options.classicGroupState },
+            },
+          },
+        },
+        options.classicGroupStatus,
+      )
+    }
+    case '/Mitsubishi.Wifi.Client/Group/SetAta': {
+      return toJson(
+        options.classicWrite ?? { AttributeErrors: null, Success: true },
+      )
+    }
+    case '/Mitsubishi.Wifi.Client/Login/ClientLogin3': {
+      return toJson(
+        options.classicLogin ?? {
+          ErrorId: null,
+          LoginData: { ContextKey: 'context', Expiry: '2099-12-31T00:00:00' },
+        },
+      )
+    }
+    case '/Mitsubishi.Wifi.Client/User/ListDevices': {
+      return toJson(CLASSIC_LISTING, options.classicListingStatus)
+    }
+    default: {
+      return new Response('Not found', { status: 404 })
+    }
+  }
+}
+
+const answerHome = (
+  path: string,
+  method: string,
+  options: WireOptions,
+): Response => {
+  if (path === '/context') {
+    return toJson(
+      toHomeContext(options.homeBuildingName ?? 'Domicile'),
+      options.homeContextStatus,
+    )
+  }
+  if (method === 'PUT' && path.startsWith('/monitor/ataunit/')) {
+    return toJson({}, options.homeWriteStatus)
+  }
+  return new Response('Not found', { status: 404 })
+}
+
+const toRedirect = (location: string): Response =>
+  new Response(null, {
+    headers: { Location: location, 'Set-Cookie': 'hop=1; Path=/; Secure' },
+    status: HTTP_FOUND,
+  })
+
+const toPage = (html: string): Response =>
+  new Response(html, { headers: { 'Content-Type': 'text/html' } })
+
+// MELCloud Home's sign-in, hop by hop: the pushed request, the redirect
+// to the hosted login page, its form, the credentials, the page that
+// hands the code to the app, and the token.
+const answerHomeSignIn = (
+  { origin, pathname }: URL,
+  method: string,
+  options: WireOptions,
+): Response => {
+  if (origin === COGNITO_ORIGIN) {
+    return method === 'POST'
+      ? toRedirect(`${HOME_AUTH_ORIGIN}/signin-oidc-meu?code=abc&state=xyz`)
+      : toPage(
+          '<form action="/login?client_id=test&amp;state=abc" method="POST">' +
+            '<input type="hidden" name="_csrf" value="csrf-token"/>' +
+            '<input type="hidden" name="cognitoAsfData" value=""/></form>',
+        )
+  }
+  switch (pathname) {
+    case '/connect/authorize': {
+      return toRedirect(`${COGNITO_ORIGIN}/login?client_id=test`)
+    }
+    case '/connect/par': {
+      return toJson(
+        { request_uri: 'urn:ietf:params:oauth:request_uri:test' },
+        options.homeSignInStatus,
+      )
+    }
+    case '/connect/token': {
+      return toJson({
+        access_token: 'access-token',
+        expires_in: 3600,
+        id_token: 'id-token',
+        refresh_token: 'refresh-token',
+        scope: 'openid profile email offline_access IdentityServerApi',
+        token_type: 'Bearer',
+      })
+    }
+    case '/signin-oidc-meu': {
+      return toPage(
+        "<script>window.location='melcloudhome://?code=auth-code&amp;state=xyz'</script>",
+      )
+    }
+    default: {
+      return new Response('Not found', { status: 404 })
+    }
+  }
+}
+
+// A service that never answers: the request ends when it is given up.
+const untilAborted = async (signal: AbortSignal): Promise<never> =>
+  new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      reject(new DOMException('The request was given up', 'AbortError'))
+    })
+  })
+
+/**
+ * Replaces `fetch` with the MELCloud stand-in for the test that runs.
+ * Requests to any other host are refused, loudly.
+ * @param options - What this scenario changes on the answers.
+ * @returns The requests the stand-in received, in order, as they come.
+ */
+export const stageWire = (options: WireOptions = {}): WireRequest[] => {
+  const requests: WireRequest[] = []
+  vi.stubGlobal(
+    'fetch',
+    async (input: string | Request | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const url = new URL(request.url)
+      const { origin, pathname } = url
+      // As `fetch` does: a request whose signal has fired is not sent.
+      request.signal.throwIfAborted()
+      requests.push({
+        body: readBody(await request.text()),
+        method: request.method,
+        path: pathname,
+      })
+      if (
+        (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
+        (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
+      ) {
+        return untilAborted(request.signal)
+      }
+      if (origin === CLASSIC_ORIGIN) {
+        return answerClassic(pathname, options)
+      }
+      if (origin === HOME_ORIGIN) {
+        return answerHome(pathname, request.method, options)
+      }
+      if (origin === HOME_AUTH_ORIGIN || origin === COGNITO_ORIGIN) {
+        return answerHomeSignIn(url, request.method, options)
+      }
+      throw new TypeError(`Unexpected request to ${origin}`)
+    },
+  )
+  return requests
+}
+
+/**
+ * A key-value store in memory, with what it holds and what was written
+ * to it in view.
+ * @param failing - The operation that fails, and the key it fails for.
+ * @param failing.key - The key the store fails for.
+ * @param failing.operation - The operation that fails for that key.
+ * @returns The store, its entries, and the keys written in order.
+ */
+export const createMemoryStore = (failing?: {
+  readonly key: string
+  readonly operation: 'get' | 'put'
+}): {
+  readonly entries: Map<string, string>
+  readonly store: KeyValueStore
+  readonly writes: string[]
+} => {
+  const entries = new Map<string, string>()
+  const writes: string[] = []
+  const fail = (operation: 'get' | 'put', key: string): void => {
+    if (failing?.operation === operation && failing.key === key) {
+      throw new Error(
+        `KV ${operation.toUpperCase()} failed: 429 Too Many Requests`,
+      )
+    }
+  }
+  return {
+    entries,
+    store: {
+      delete: async (key): Promise<void> => {
+        entries.delete(key)
+        await Promise.resolve()
+      },
+      get: async (key): Promise<string | null> => {
+        await Promise.resolve()
+        fail('get', key)
+        return entries.get(key) ?? null
+      },
+      put: async (key, value): Promise<void> => {
+        await Promise.resolve()
+        fail('put', key)
+        writes.push(key)
+        entries.set(key, value)
+      },
+    },
+    writes,
+  }
+}
+
+const HOME_CREDENTIALS = {
+  password: 'home-password',
+  username: 'someone@example.com',
+} as const
+
+/**
+ * Stores a MELCloud Home session that needs no sign-in: a token that
+ * does not expire while the suites run, under the credentials the suites
+ * open MELCloud Home with.
+ * @param store - The store the sessions are read from.
+ */
+export const seedHomeSession = async (store: KeyValueStore): Promise<void> => {
+  const session = await SessionStore.load({
+    cipher: await createCipher(TEST_ENCRYPTION_KEY),
+    credentials: HOME_CREDENTIALS,
+    key: 'melcloud:home',
+    store,
+  })
+  session.set('accessToken', 'access-token')
+  session.set('expiry', '2099-12-31T00:00:00.000Z')
+  session.set('refreshToken', 'refresh-token')
+  await session.flush()
+}
+
+/**
+ * What opening both accounts takes in the suites: each with credentials,
+ * a logger that keeps nothing.
+ * @param store - The store the sessions are kept in.
+ * @param overrides - What a scenario changes: an account left out.
+ * @returns The options to open the accounts with.
+ */
+export const toTestOptions = (
+  store: KeyValueStore,
+  overrides: Partial<MelcloudOptions> = {},
+): MelcloudOptions => ({
+  classic: { password: 'classic-password', username: 'someone@example.com' },
+  encryptionKey: TEST_ENCRYPTION_KEY,
+  home: HOME_CREDENTIALS,
+  logger: { error: vi.fn<Logger['error']>(), log: vi.fn<Logger['log']>() },
+  openTimeoutMs: 5000,
+  store,
+  ...overrides,
+})

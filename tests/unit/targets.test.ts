@@ -1,0 +1,213 @@
+import { type AtaGroup, NoChangesError } from '@olivierzal/melcloud-api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { openMelcloud } from '../../src/melcloud/clients.ts'
+import { toWriteFailure } from '../../src/melcloud/failures.ts'
+import {
+  MelcloudReadError,
+  readAtaGroup,
+  writeAtaGroup,
+} from '../../src/melcloud/group.ts'
+import {
+  combineAccountGroups,
+  listAtaZones,
+  resolveAtaGroup,
+  ZoneNotFoundError,
+} from '../../src/melcloud/targets.ts'
+import {
+  type WireOptions,
+  createMemoryStore,
+  seedHomeSession,
+  stageWire,
+  toTestOptions,
+} from '../wire.ts'
+
+const open = async (
+  options: WireOptions = {},
+): ReturnType<typeof openMelcloud> => {
+  stageWire(options)
+  const { store } = createMemoryStore()
+  await seedHomeSession(store)
+  return openMelcloud(toTestOptions(store), AbortSignal.timeout(5000))
+}
+
+// A group reduced to its write, which fails as told.
+const toGroup = (failure?: Error): AtaGroup => ({
+  getGroup: async (): ReturnType<AtaGroup['getGroup']> => {
+    await Promise.resolve()
+    return { ok: true, value: {} }
+  },
+  getMemberOperationModes: () => [],
+  updateGroupState: async (): Promise<void> => {
+    await Promise.resolve()
+    if (failure !== undefined) {
+      throw failure
+    }
+  },
+})
+
+// The house of two groups, which exists as soon as both do.
+const toHouse = (classic: AtaGroup, home: AtaGroup): AtaGroup => {
+  const house = combineAccountGroups(classic, home)
+  if (house === null) {
+    throw new Error('Two groups make a house')
+  }
+  return house
+}
+
+describe('the two accounts of a merged house', () => {
+  it('should be no group when either half is missing', () => {
+    expect(combineAccountGroups(null, toGroup())).toBeNull()
+    expect(combineAccountGroups(toGroup(), null)).toBeNull()
+  })
+
+  it('should read and write as one group', async () => {
+    const house = toHouse(toGroup(), toGroup())
+
+    await expect(house.getGroup()).resolves.toMatchObject({ ok: true })
+    expect(house.getMemberOperationModes({ poweredOnly: true })).toStrictEqual(
+      [],
+    )
+    await expect(
+      house.updateGroupState({ Power: true }),
+    ).resolves.toBeUndefined()
+  })
+
+  it('should count an account with nothing to change as done', async () => {
+    const house = toHouse(toGroup(new NoChangesError(1)), toGroup())
+
+    await expect(
+      house.updateGroupState({ Power: true }),
+    ).resolves.toBeUndefined()
+  })
+
+  it('should name the account behind each failure, a fan-out of units included', async () => {
+    const house = toHouse(
+      toGroup(new Error('Invalid value')),
+      toGroup(
+        new AggregateError(
+          [new Error('fetch failed'), 'unit refused'],
+          'Group update failed on members',
+        ),
+      ),
+    )
+    const write = async (): Promise<void> => {
+      try {
+        await house.updateGroupState({ Power: true })
+      } catch (error) {
+        throw toWriteFailure(error)
+      }
+    }
+
+    await expect(write()).rejects.toThrow(
+      'Group update failed on groups: MELCloud Classic: Invalid value; MELCloud Home: fetch failed; MELCloud Home: unit refused',
+    )
+  })
+})
+
+describe('the zones of the two accounts', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('should resolve a Home building as a group of its own', async () => {
+    const melcloud = await open({ homeBuildingName: 'Chalet' })
+
+    await expect(
+      readAtaGroup(melcloud, 'homeBuildings_building-1'),
+    ).resolves.toMatchObject({
+      memberModes: ['heat'],
+      state: { operationMode: 'heat', setTemperature: 21 },
+    })
+  })
+
+  it('should refuse a unit MELCloud lists that is not air-to-air', async () => {
+    const melcloud = await open()
+
+    expect(melcloud.classic?.getById('devices', 13)).not.toBeNull()
+    expect(melcloud.home?.getById('unit-2')).not.toBeNull()
+    expect(() => resolveAtaGroup(melcloud, 'devices_13')).toThrow(
+      /No air-to-air zone "devices_13"/v,
+    )
+    expect(() => resolveAtaGroup(melcloud, 'homeDevices_unit-2')).toThrow(
+      ZoneNotFoundError,
+    )
+  })
+
+  it.each([
+    ['a building that holds no air-to-air unit', 'buildings_2'],
+    ['another spelling of a number', 'buildings_01'],
+    ['a number in another notation', 'devices_1.1e1'],
+    ['a number after a space', 'devices_ 11'],
+  ])(
+    'should refuse %s, which the zone list does not give: %j',
+    async (_label, zoneId) => {
+      const melcloud = await open()
+
+      expect(listAtaZones(melcloud).map(({ id }) => id)).not.toContain(zoneId)
+      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+    },
+  )
+
+  it.each([
+    'buildings_1',
+    'devices_11',
+    'areas_1',
+    'floors_1',
+    'homeBuildings_building-1',
+    'homeDevices_unit-1',
+    'mergedBuildings_1_building-1',
+  ])('should know no zone %j when no account is opened', async (zoneId) => {
+    stageWire()
+    const { store } = createMemoryStore()
+    const melcloud = await openMelcloud(
+      toTestOptions(store, { classic: null, home: null }),
+      AbortSignal.timeout(5000),
+    )
+
+    expect(melcloud.accounts).toStrictEqual({
+      classic: 'not_configured',
+      home: 'not_configured',
+    })
+    expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+
+    await melcloud.close()
+  })
+
+  it('should say that MELCloud did not answer a read', async () => {
+    const melcloud = await open({
+      classicGroupStatus: 404,
+      homeBuildingName: 'Chalet',
+    })
+
+    await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
+      MelcloudReadError,
+    )
+  })
+
+  it('should count a change that changes nothing as done', async () => {
+    const melcloud = await open({ homeBuildingName: 'Chalet' })
+
+    await expect(
+      writeAtaGroup(melcloud, 'buildings_1', {}),
+    ).resolves.toBeUndefined()
+  })
+
+  it('should name both accounts of a merged house when both refuse', async () => {
+    const melcloud = await open({
+      classicWrite: {
+        AttributeErrors: { SetTemperature: ['Invalid value'] },
+        Success: false,
+      },
+      homeWriteStatus: 500,
+    })
+
+    await expect(
+      writeAtaGroup(melcloud, 'mergedBuildings_1_building-1', {
+        setTemperature: 22,
+      }),
+    ).rejects.toThrow(
+      /^Group update failed on groups: MELCloud Classic: .+; MELCloud Home: /v,
+    )
+  })
+})

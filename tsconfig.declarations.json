@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": []
+  },
+  "extends": ["./tsconfig.json", "@olivierzal/configs/tsconfig/declarations"],
+  "include": ["src/main-module.d.ts", "worker-configuration.d.ts"]
+}

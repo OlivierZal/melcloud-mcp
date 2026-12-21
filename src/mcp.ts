@@ -1,0 +1,246 @@
+import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import {
+  ClassicOperationMode,
+  ClassicTemperature,
+  classicCoolModes,
+} from '@olivierzal/melcloud-api'
+import { z } from 'zod'
+
+import manifest from '../package.json' with { type: 'json' }
+import { type Melcloud, ACCOUNT_STATUSES } from './melcloud/clients.ts'
+import { getErrorMessage } from './melcloud/failures.ts'
+import { readAtaGroup, writeAtaGroup } from './melcloud/group.ts'
+import { listAtaZones } from './melcloud/targets.ts'
+import {
+  FAN_SPEEDS,
+  HORIZONTAL_VANES,
+  OPERATION_MODES,
+  VERTICAL_VANES,
+} from './melcloud/vocabulary.ts'
+
+// How a tool opens both MELCloud accounts for one call.
+type OpenMelcloud = (abortSignal: AbortSignal) => Promise<Melcloud>
+
+type ToolOutput = Record<string, unknown>
+
+// A connector call is given fifteen seconds by the widgets that use it:
+// every MELCloud request of a call ends before that.
+const CALL_TIMEOUT_MS = 12_000
+
+const HALF_DEGREE = 0.5
+
+const accountsSchema = z
+  .object({ classic: z.enum(ACCOUNT_STATUSES), home: z.enum(ACCOUNT_STATUSES) })
+  .describe(
+    'Where each MELCloud account stands. Its zones are listed only when it is signed_in; signed_out means MELCloud refused the sign-in or did not answer in time; not_configured means the connector holds no credentials for it',
+  )
+
+const zonesSchema = z
+  .array(
+    z.object({
+      id: z.string().describe('The zone id the group tools take'),
+      level: z
+        .number()
+        .int()
+        .describe(
+          'The nesting depth: 0 for a building, more for what it holds',
+        ),
+      name: z.string(),
+    }),
+  )
+  .describe('The zones in display order, each right before what it holds')
+
+const stateSchema = z
+  .object({
+    fanSpeed: z.enum(FAN_SPEEDS).nullable(),
+    operationMode: z.enum(OPERATION_MODES).nullable(),
+    power: z.boolean().nullable(),
+    setTemperature: z.number().nullable().describe('In degrees Celsius'),
+    vaneHorizontal: z.enum(HORIZONTAL_VANES).nullable(),
+    vaneVertical: z.enum(VERTICAL_VANES).nullable(),
+  })
+  .describe(
+    'A null field is one that has no single value here: the units of the zone disagree on it, or a unit holds a value this list does not name',
+  )
+
+const updateFields = {
+  fanSpeed: z.enum(FAN_SPEEDS).optional(),
+  operationMode: z.enum(OPERATION_MODES).optional(),
+  power: z.boolean().optional(),
+  setTemperature: z
+    .number()
+    .min(ClassicTemperature.min)
+    .max(ClassicTemperature.max)
+    .multipleOf(HALF_DEGREE)
+    .optional()
+    .describe('In degrees Celsius, on the half degree'),
+  vaneHorizontal: z.enum(HORIZONTAL_VANES).optional(),
+  vaneVertical: z.enum(VERTICAL_VANES).optional(),
+}
+
+const zoneIdSchema = z.string().min(1).describe('A zone id from the zone list')
+
+const listOutputSchema = z.object({
+  accounts: accountsSchema,
+  zones: zonesSchema,
+})
+
+const readInputSchema = z.object({
+  includeZones: z
+    .boolean()
+    .optional()
+    .describe('Whether to answer with the zone list too, in the same call'),
+  zoneId: zoneIdSchema,
+})
+
+const readOutputSchema = z.object({
+  accounts: accountsSchema,
+  memberModes: z
+    .array(z.enum(OPERATION_MODES))
+    .describe('The operation mode of each unit of the zone that is on'),
+  state: stateSchema,
+  zoneId: z.string(),
+  zones: zonesSchema.optional(),
+})
+
+const COOLING_FLOOR = `A mode that can cool takes ${String(ClassicTemperature.coolingMin)} °C or more`
+
+// A change names its zone and at least one setting. A mode that can cool,
+// when the change names one, raises the floor of the temperature it names
+// with it: the rule of the Homey widget, whose floor follows the mode the
+// person CHOSE. A temperature named alone is left to the units' own
+// limits, the zone's mode being theirs to know.
+const updateInputSchema = z
+  .object({ ...updateFields, zoneId: zoneIdSchema })
+  .refine(
+    (input) =>
+      Object.entries(input).some(
+        ([key, value]) => key !== 'zoneId' && value !== undefined,
+      ),
+    { error: 'Give at least one setting to change' },
+  )
+  .refine(
+    ({ operationMode, setTemperature }) =>
+      operationMode === undefined ||
+      setTemperature === undefined ||
+      !classicCoolModes.has(ClassicOperationMode[operationMode]) ||
+      setTemperature >= ClassicTemperature.coolingMin,
+    { error: COOLING_FLOOR, path: ['setTemperature'] },
+  )
+
+const updateOutputSchema = z.object({
+  requested: z
+    .object(updateFields)
+    .describe(
+      'The settings this call asked for. A unit holds a setting within its own limits: read the zone to see what the units hold',
+    ),
+  zoneId: z.string(),
+})
+
+const toResult = (output: ToolOutput): CallToolResult => ({
+  content: [{ text: JSON.stringify(output), type: 'text' }],
+  structuredContent: output,
+})
+
+const toFailure = (error: unknown): CallToolResult => ({
+  content: [{ text: getErrorMessage(error), type: 'text' }],
+  isError: true,
+})
+
+// Every tool opens the accounts, answers, and closes them whatever
+// happened: a session the SDK renewed is written back either way.
+const answer = async (
+  open: OpenMelcloud,
+  run: (melcloud: Melcloud) => Promise<ToolOutput> | ToolOutput,
+): Promise<CallToolResult> => {
+  let melcloud: Melcloud | null = null
+  try {
+    melcloud = await open(AbortSignal.timeout(CALL_TIMEOUT_MS))
+    return toResult(await run(melcloud))
+  } catch (error) {
+    return toFailure(error)
+  } finally {
+    await melcloud?.close()
+  }
+}
+
+const registerListTool = (server: McpServer, open: OpenMelcloud): void => {
+  server.registerTool(
+    'list_ata_zones',
+    {
+      annotations: { openWorldHint: true, readOnlyHint: true },
+      description:
+        'List the zones that hold air-to-air units in the MELCloud accounts: buildings, floors, areas and single units, in display order. A house both accounts list under one name appears once, over the units of both. Each id is what the two group tools take.',
+      inputSchema: z.object({}),
+      outputSchema: listOutputSchema,
+      title: 'List air-to-air zones',
+    },
+    async () =>
+      answer(open, (melcloud) => ({
+        accounts: melcloud.accounts,
+        zones: listAtaZones(melcloud),
+      })),
+  )
+}
+
+const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
+  server.registerTool(
+    'get_ata_group_state',
+    {
+      annotations: { openWorldHint: true, readOnlyHint: true },
+      description:
+        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions. A null field has no single value: the units disagree on it, or one holds a value that has no name here.',
+      inputSchema: readInputSchema,
+      outputSchema: readOutputSchema,
+      title: 'Read an air-to-air group',
+    },
+    async ({ includeZones: shouldIncludeZones, zoneId }) =>
+      answer(open, async (melcloud) => ({
+        ...(await readAtaGroup(melcloud, zoneId)),
+        accounts: melcloud.accounts,
+        ...(shouldIncludeZones === true && { zones: listAtaZones(melcloud) }),
+      })),
+  )
+}
+
+const registerUpdateTool = (server: McpServer, open: OpenMelcloud): void => {
+  server.registerTool(
+    'update_ata_group_state',
+    {
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+        readOnlyHint: false,
+      },
+      description:
+        'Change settings of every air-to-air unit of a zone at once: power, operation mode, target temperature, fan speed, vane positions. Only the settings given are changed, and the answer repeats them: each unit holds them within its own limits, which a later read shows.',
+      inputSchema: updateInputSchema,
+      outputSchema: updateOutputSchema,
+      title: 'Update an air-to-air group',
+    },
+    async ({ zoneId, ...update }) =>
+      answer(open, async (melcloud) => {
+        await writeAtaGroup(melcloud, zoneId, update)
+        return { requested: update, zoneId }
+      }),
+  )
+}
+
+/**
+ * The connector's MCP server: three tools over the air-to-air groups of
+ * the MELCloud accounts. A fresh server answers each request.
+ * @param open - Opens both MELCloud accounts for one call.
+ * @returns The server, its tools registered.
+ */
+export const createServer = (open: OpenMelcloud): McpServer => {
+  const server = new McpServer({
+    name: 'melcloud',
+    title: 'MELCloud',
+    version: manifest.version,
+  })
+  registerListTool(server, open)
+  registerReadTool(server, open)
+  registerUpdateTool(server, open)
+  return server
+}

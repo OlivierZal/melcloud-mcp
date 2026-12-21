@@ -1,0 +1,10 @@
+# Calls the family workflow of the same name in OlivierZal/configs.
+jobs:
+  dependency-review:
+    permissions:
+      contents: read
+    uses: OlivierZal/configs/.github/workflows/dependency-review.yml@65bc706879596200f53342691a558322bf0d920c # v10.1.0
+name: Dependency review
+on:
+  pull_request: {}
+permissions: {}

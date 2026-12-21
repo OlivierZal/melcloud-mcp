@@ -1,0 +1,440 @@
+import { env, exports as worker } from 'cloudflare:workers'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+
+import { toCodeChallenge } from '../../src/github.ts'
+import { type WireRequest, stageWire } from '../wire.ts'
+
+// The connector as a client meets it, inside the runtime it is deployed
+// on: discovery, registration, consent, the GitHub sign-in (GitHub itself
+// a stand-in), the token, then the tools over the MELCloud stand-in.
+
+const ORIGIN = 'https://melcloud-mcp.example.workers.dev'
+
+const CLIENT_REDIRECT = 'https://client.example/callback'
+
+const VERIFIER = 'client-verifier-of-the-test-suite-0123456789-abcdefghij'
+
+interface Session {
+  readonly cookies: Map<string, string>
+}
+
+// A browser's cookie jar, by hand: the consent and the upstream sign-in
+// are bound to the browser that began them.
+const send = async (
+  session: Session,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> => {
+  const headers = new Headers(init.headers)
+  if (session.cookies.size > 0) {
+    headers.set(
+      'Cookie',
+      [...session.cookies]
+        .map(([name, value]) => `${name}=${value}`)
+        .join('; '),
+    )
+  }
+  const response = await worker.default.fetch(
+    new Request(new URL(path, ORIGIN), {
+      ...init,
+      headers,
+      redirect: 'manual',
+    }),
+  )
+  for (const cookie of response.headers.getSetCookie()) {
+    const [pair = ''] = cookie.split(';', 1)
+    const separator = pair.indexOf('=')
+    session.cookies.set(pair.slice(0, separator), pair.slice(separator + 1))
+  }
+  return response
+}
+
+const toLocation = (response: Response): URL =>
+  new URL(response.headers.get('Location') ?? '')
+
+// GitHub, reduced to the two answers the sign-in reads, or out of order.
+const stageGithub = (githubId: number, isDown = false): void => {
+  const melcloud = globalThis.fetch
+  vi.stubGlobal(
+    'fetch',
+    async (input: string | Request | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const { hostname, pathname } = new URL(request.url)
+      if (isDown && hostname.endsWith('github.com')) {
+        return new Response('<html>Unicorn!</html>', { status: 503 })
+      }
+      if (
+        hostname === 'github.com' &&
+        pathname === '/login/oauth/access_token'
+      ) {
+        return Response.json({ access_token: 'github-token' })
+      }
+      if (hostname === 'api.github.com' && pathname === '/user') {
+        return Response.json({ id: githubId, login: 'someone' })
+      }
+      return melcloud(input, init)
+    },
+  )
+}
+
+const register = async (session: Session): Promise<string> => {
+  const response = await send(session, '/register', {
+    body: JSON.stringify({
+      client_name: 'Test <client>',
+      grant_types: ['authorization_code', 'refresh_token'],
+      redirect_uris: [CLIENT_REDIRECT],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+  })
+  const { client_id: clientId } = await response.json<{ client_id: string }>()
+  return clientId
+}
+
+// Up to the answer GitHub's page would send the browser back with.
+const signIn = async (
+  session: Session,
+  clientId: string,
+): Promise<Response> => {
+  const authorize = new URLSearchParams({
+    client_id: clientId,
+    code_challenge: await toCodeChallenge(VERIFIER),
+    code_challenge_method: 'S256',
+    redirect_uri: CLIENT_REDIRECT,
+    resource: env.MCP_RESOURCE,
+    response_type: 'code',
+    state: 'client-state',
+  })
+  const page = await send(session, `/authorize?${authorize.toString()}`)
+  const html = await page.text()
+  const handle = /name="handle" type="hidden" value="(?<handle>[^"]+)"/v.exec(
+    html,
+  )?.groups?.handle
+
+  expect(html).toContain('Test &lt;client&gt;')
+  expect(html).toContain('client.example')
+
+  const approved = await send(session, '/authorize', {
+    body: new URLSearchParams({ decision: 'approve', handle: handle ?? '' }),
+    method: 'POST',
+  })
+  const github = toLocation(approved)
+
+  expect(github.origin).toBe('https://github.com')
+  expect(github.searchParams.get('code_challenge_method')).toBe('S256')
+
+  return send(
+    session,
+    `/callback?code=github-code&state=${github.searchParams.get('state') ?? ''}`,
+  )
+}
+
+const toAccessToken = async (
+  session: Session,
+  clientId: string,
+  code: string,
+): Promise<string> => {
+  const response = await send(session, '/token', {
+    body: new URLSearchParams({
+      client_id: clientId,
+      code,
+      code_verifier: VERIFIER,
+      grant_type: 'authorization_code',
+      redirect_uri: CLIENT_REDIRECT,
+      resource: env.MCP_RESOURCE,
+    }),
+    method: 'POST',
+  })
+  const { access_token: accessToken } = await response.json<{
+    access_token: string
+  }>()
+  return accessToken
+}
+
+const connect = async (): Promise<{
+  readonly accessToken: string
+  readonly clientId: string
+  readonly requests: WireRequest[]
+  readonly session: Session
+}> => {
+  const requests = stageWire()
+  stageGithub(4242)
+  const session: Session = { cookies: new Map() }
+  const clientId = await register(session)
+  const back = toLocation(await signIn(session, clientId))
+
+  expect(back.origin + back.pathname).toBe(CLIENT_REDIRECT)
+  expect(back.searchParams.get('state')).toBe('client-state')
+
+  return {
+    accessToken: await toAccessToken(
+      session,
+      clientId,
+      back.searchParams.get('code') ?? '',
+    ),
+    clientId,
+    requests,
+    session,
+  }
+}
+
+const answerSchema = z.object({
+  error: z.object({ message: z.string() }).optional(),
+  result: z.record(z.string(), z.unknown()).optional(),
+})
+
+// One JSON-RPC exchange with the MCP endpoint, whichever way it answers:
+// its result, or what it refused the request with.
+const exchange = async (
+  accessToken: string,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<z.infer<typeof answerSchema>> => {
+  const response = await worker.default.fetch(
+    new Request(`${ORIGIN}/mcp`, {
+      body: JSON.stringify({ id: 1, jsonrpc: '2.0', method, params }),
+      headers: {
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        'MCP-Protocol-Version': '2025-06-18',
+      },
+      method: 'POST',
+    }),
+  )
+  const text = await response.text()
+  const payload = text.startsWith('{')
+    ? text
+    : (/^data: (?<json>.+)$/mv.exec(text)?.groups?.json ?? '{}')
+  return answerSchema.parse(JSON.parse(payload))
+}
+
+const call = async (
+  accessToken: string,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> => {
+  const { result = {} } = await exchange(accessToken, method, params)
+  return result
+}
+
+describe('the connector on its runtime', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('should challenge a request that carries no token, pointing at its metadata', async () => {
+    const response = await worker.default.fetch(
+      new Request(`${ORIGIN}/mcp`, { body: '{}', method: 'POST' }),
+    )
+
+    expect(response.status).toBe(401)
+    expect(response.headers.get('WWW-Authenticate')).toContain(
+      'resource_metadata=',
+    )
+  })
+
+  it('should describe itself as the clients of Claude expect', async () => {
+    const server = await worker.default.fetch(
+      new Request(`${ORIGIN}/.well-known/oauth-authorization-server`),
+    )
+    const resource = await worker.default.fetch(
+      new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`),
+    )
+
+    await expect(server.json()).resolves.toMatchObject({
+      client_id_metadata_document_supported: true,
+      code_challenge_methods_supported: ['S256'],
+      registration_endpoint: `${ORIGIN}/register`,
+    })
+    await expect(resource.json()).resolves.toMatchObject({
+      resource: env.MCP_RESOURCE,
+    })
+  })
+
+  it('should let the allowed account in and serve it the three tools', async () => {
+    const { accessToken } = await connect()
+
+    const { tools } = await call(accessToken, 'tools/list')
+
+    expect(tools).toMatchObject([
+      { annotations: { readOnlyHint: true }, name: 'list_ata_zones' },
+      { annotations: { readOnlyHint: true }, name: 'get_ata_group_state' },
+      {
+        annotations: { destructiveHint: false, readOnlyHint: false },
+        name: 'update_ata_group_state',
+      },
+    ])
+  })
+
+  it('should read a zone and the zone list in one call, on the real SDK', async () => {
+    const { accessToken } = await connect()
+
+    const { structuredContent } = await call(accessToken, 'tools/call', {
+      arguments: { includeZones: true, zoneId: 'buildings_1' },
+      name: 'get_ata_group_state',
+    })
+
+    expect(structuredContent).toMatchObject({
+      accounts: { classic: 'signed_in', home: 'not_configured' },
+      memberModes: ['heat'],
+      state: { fanSpeed: 'moderate', setTemperature: 24 },
+      zoneId: 'buildings_1',
+      zones: [
+        { id: 'buildings_1', level: 0, name: 'Domicile' },
+        { id: 'devices_12', level: 1, name: 'Bureau' },
+        { id: 'devices_11', level: 1, name: 'Salon' },
+      ],
+    })
+  })
+
+  it('should write a zone in one request to MELCloud', async () => {
+    const { accessToken, requests } = await connect()
+
+    const { structuredContent } = await call(accessToken, 'tools/call', {
+      arguments: { power: false, zoneId: 'buildings_1' },
+      name: 'update_ata_group_state',
+    })
+
+    expect(structuredContent).toStrictEqual({
+      requested: { power: false },
+      zoneId: 'buildings_1',
+    })
+    expect(
+      requests.filter(({ path }) => path.endsWith('/Group/SetAta')),
+    ).toStrictEqual([
+      {
+        body: { Specification: { BuildingID: 1 }, State: { Power: false } },
+        method: 'POST',
+        path: '/Mitsubishi.Wifi.Client/Group/SetAta',
+      },
+    ])
+  })
+
+  it('should answer a zone it does not know with an error, not a crash', async () => {
+    const { accessToken } = await connect()
+
+    await expect(
+      call(accessToken, 'tools/call', {
+        arguments: { zoneId: 'buildings_99' },
+        name: 'get_ata_group_state',
+      }),
+    ).resolves.toMatchObject({
+      content: [{ text: expect.stringContaining('buildings_99') as unknown }],
+      isError: true,
+    })
+  })
+
+  it('should refuse a cold setpoint named with a mode that can cool, nothing sent', async () => {
+    const { accessToken, requests } = await connect()
+
+    const answer = await exchange(accessToken, 'tools/call', {
+      arguments: {
+        operationMode: 'cool',
+        setTemperature: 12,
+        zoneId: 'buildings_1',
+      },
+      name: 'update_ata_group_state',
+    })
+
+    expect(JSON.stringify(answer)).toContain('16')
+    expect(answer.result?.structuredContent).toBeUndefined()
+    expect(
+      requests.filter(({ path }) => path.endsWith('/SetAta')),
+    ).toHaveLength(0)
+  })
+
+  it('should take that setpoint with a mode that only heats', async () => {
+    const { accessToken } = await connect()
+
+    const { structuredContent } = await call(accessToken, 'tools/call', {
+      arguments: {
+        operationMode: 'heat',
+        setTemperature: 12,
+        zoneId: 'buildings_1',
+      },
+      name: 'update_ata_group_state',
+    })
+
+    expect(structuredContent).toStrictEqual({
+      requested: { operationMode: 'heat', setTemperature: 12 },
+      zoneId: 'buildings_1',
+    })
+  })
+
+  it('should turn any other GitHub account away, no grant stored', async () => {
+    stageWire()
+    stageGithub(1)
+    const session: Session = { cookies: new Map() }
+
+    const back = toLocation(await signIn(session, await register(session)))
+    const { keys } = await env.OAUTH_KV.list({ prefix: 'grant:1:' })
+
+    expect(back.searchParams.get('error')).toBe('access_denied')
+    expect(back.searchParams.has('code')).toBe(false)
+    expect(keys).toHaveLength(0)
+  })
+
+  it('should store its grants under the account it lets in', async () => {
+    await connect()
+
+    const { keys } = await env.OAUTH_KV.list({ prefix: 'grant:4242:' })
+
+    expect(keys.length).toBeGreaterThan(0)
+  })
+
+  it('should tell the client when GitHub does not complete the sign-in', async () => {
+    stageWire()
+    stageGithub(4242, true)
+    const session: Session = { cookies: new Map() }
+
+    const back = toLocation(await signIn(session, await register(session)))
+
+    expect(back.origin + back.pathname).toBe(CLIENT_REDIRECT)
+    expect(back.searchParams.get('error')).toBe('server_error')
+    expect(back.searchParams.has('code')).toBe(false)
+  })
+
+  it('should ask for consent again at every sign-in, in the same browser too', async () => {
+    const { clientId, session } = await connect()
+    const authorize = new URLSearchParams({
+      client_id: clientId,
+      code_challenge: await toCodeChallenge(VERIFIER),
+      code_challenge_method: 'S256',
+      redirect_uri: CLIENT_REDIRECT,
+      resource: env.MCP_RESOURCE,
+      response_type: 'code',
+    })
+
+    const page = await send(session, `/authorize?${authorize.toString()}`)
+
+    expect(page.status).toBe(200)
+    await expect(page.text()).resolves.toContain('name="handle"')
+  })
+
+  it('should send a refused consent back to the client', async () => {
+    const session: Session = { cookies: new Map() }
+    const authorize = new URLSearchParams({
+      client_id: await register(session),
+      code_challenge: await toCodeChallenge(VERIFIER),
+      code_challenge_method: 'S256',
+      redirect_uri: CLIENT_REDIRECT,
+      resource: env.MCP_RESOURCE,
+      response_type: 'code',
+    })
+    const page = await send(session, `/authorize?${authorize.toString()}`)
+    const handle = /name="handle" type="hidden" value="(?<handle>[^"]+)"/v.exec(
+      await page.text(),
+    )?.groups?.handle
+
+    const denied = await send(session, '/authorize', {
+      body: new URLSearchParams({ decision: 'deny', handle: handle ?? '' }),
+      method: 'POST',
+    })
+
+    expect(toLocation(denied).searchParams.get('error')).toBe('access_denied')
+  })
+})

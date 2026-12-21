@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1" name="viewport" />
+    <title>Authorize {{clientName}}</title>
+    <style>
+      body {
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+        margin: 3rem auto;
+        max-width: 32rem;
+        padding: 0 1rem;
+      }
+
+      button {
+        font: inherit;
+        margin-right: 0.5rem;
+        padding: 0.5rem 1.25rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Allow {{clientName}} to control your MELCloud units?</h1>
+      <p {{verifiedHidden}}>Published by <strong>{{clientDomain}}</strong>.</p>
+      <p {{unverifiedHidden}}>
+        This app registered itself: its name is not verified.
+      </p>
+      <p>Access will be sent to <strong>{{redirectHost}}</strong>.</p>
+      <p {{loopbackHidden}}>
+        <strong>This sends access to an app on your computer.</strong>
+        Continue only if you just started signing in from it.
+      </p>
+      <p {{scopesHidden}}>It asks for: {{scopes}}.</p>
+      <p>
+        You then sign in with GitHub. Only the account this connector was set up
+        for is let in.
+      </p>
+      <form method="post">
+        <input name="handle" type="hidden" value="{{handle}}" />
+        <button name="decision" type="submit" value="approve">Allow</button>
+        <button name="decision" type="submit" value="deny">Deny</button>
+      </form>
+    </main>
+  </body>
+</html>
