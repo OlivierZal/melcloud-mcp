@@ -209,6 +209,96 @@ describe('the MELCloud accounts of a request', () => {
     ])
   })
 
+  // Two houses both accounts list: a change to one reaches its own two
+  // buildings, and the ids of MELCloud Home, underscores included, are
+  // read whole.
+  it('should write a house to its own buildings when the accounts hold two', async () => {
+    const { melcloud, requests } = await stage({ hasSecondHouse: true })
+    const toSent = (from: number): unknown[][] =>
+      requests
+        .slice(from)
+        .filter(({ method }) => method !== 'GET')
+        .map(({ body, method, path }) => [method, path, body])
+    const sentBeforeChalet = requests.length
+
+    await writeAtaGroup(melcloud, 'mergedBuildings_3_building_2', {
+      power: false,
+    })
+
+    expect(toSent(sentBeforeChalet)).toStrictEqual([
+      [
+        'POST',
+        '/Mitsubishi.Wifi.Client/Group/SetAta',
+        { Specification: { BuildingID: 3 }, State: { Power: false } },
+      ],
+      ['PUT', '/monitor/ataunit/unit_2_a', { power: false }],
+    ])
+
+    const sentBeforeDomicile = requests.length
+    await writeAtaGroup(melcloud, HOUSE, { power: false })
+
+    expect(toSent(sentBeforeDomicile)).toStrictEqual([
+      [
+        'POST',
+        '/Mitsubishi.Wifi.Client/Group/SetAta',
+        { Specification: { BuildingID: 1 }, State: { Power: false } },
+      ],
+      ['PUT', '/monitor/ataunit/unit-1', { power: false }],
+    ])
+  })
+
+  it('should resolve the ids of MELCloud Home that hold underscores', async () => {
+    const { melcloud, requests } = await stage({
+      hasSecondHouse: true,
+      homeBuildingName: 'Maison',
+    })
+
+    expect(listAtaZones(melcloud).map(({ id }) => id)).toStrictEqual([
+      'mergedBuildings_3_building_2',
+      'homeDevices_unit_2_a',
+      'devices_31',
+      'buildings_1',
+      'devices_12',
+      'devices_11',
+      'homeBuildings_building-1',
+      'homeDevices_unit-1',
+    ])
+    await expect(
+      readAtaGroup(melcloud, 'homeDevices_unit_2_a'),
+    ).resolves.toMatchObject({ state: { setTemperature: 21 } })
+
+    const sentBefore = requests.length
+    await writeAtaGroup(melcloud, 'homeDevices_unit_2_a', { power: false })
+
+    expect(
+      requests
+        .slice(sentBefore)
+        .filter(({ method }) => method !== 'GET')
+        .map(({ method, path }) => `${method} ${path}`),
+    ).toStrictEqual(['PUT /monitor/ataunit/unit_2_a'])
+  })
+
+  // One unit of MELCloud Classic: ONE request, the unit's own, and a
+  // setpoint held within what a unit that cools accepts.
+  it('should write one Classic unit in one request, within its limits', async () => {
+    const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
+    const sentBefore = requests.length
+
+    await writeAtaGroup(melcloud, 'devices_12', { setTemperature: 12 })
+
+    expect(
+      requests
+        .slice(sentBefore)
+        .map(({ body, method, path }) => [method, path, body]),
+    ).toStrictEqual([
+      [
+        'POST',
+        '/Mitsubishi.Wifi.Client/Device/SetAta',
+        expect.objectContaining({ DeviceID: 12, SetTemperature: 16 }),
+      ],
+    ])
+  })
+
   it('should name the account of a merged house that did not take a change', async () => {
     const { melcloud } = await stage({ homeWriteStatus: 500 })
 

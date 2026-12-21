@@ -20,7 +20,7 @@ import {
   toMergedValue,
 } from '@olivierzal/melcloud-api'
 
-import { labelFailure } from './failures.ts'
+import { AccountNotSignedInError, labelFailure } from './failures.ts'
 import { type ZoneEntry, listZones } from './zones.ts'
 
 /**
@@ -116,14 +116,31 @@ export const combineAccountGroups = (
         withAccountOnFailure(home, 'home'),
       ])
 
+// The manager of the account a zone is served by. An account that is not
+// signed in has none, and its zone is then not gone but out of reach.
+const toSignedIn = <TManager>(
+  manager: TManager | null,
+  zoneId: string,
+  account: keyof typeof ACCOUNT_NAMES,
+): TManager => {
+  if (manager === null) {
+    throw new AccountNotSignedInError(zoneId, [ACCOUNT_NAMES[account]])
+  }
+  return manager
+}
+
 // A merged house is looked up whole among the pairs the accounts list NOW,
-// never split: both halves are ids, and a Home id may hold underscores.
+// never split: both halves are ids, and a Home id may hold underscores. It
+// takes both accounts: the answer names whichever is not signed in.
 const resolveMergedBuilding = (
   { classic, home }: Managers,
   zoneId: string,
 ): AtaGroup | null => {
   if (classic === null || home === null) {
-    return null
+    throw new AccountNotSignedInError(zoneId, [
+      ...(classic === null ? [ACCOUNT_NAMES.classic] : []),
+      ...(home === null ? [ACCOUNT_NAMES.home] : []),
+    ])
   }
   const pair = pairSameNameBuildings([
     ...classic.getBuildings({ type: ClassicDeviceType.Ata }),
@@ -140,13 +157,16 @@ const resolveMergedBuilding = (
 const resolveHomeBuilding = (
   { home }: Managers,
   zoneId: string,
-): AtaGroup | null => home?.getBuilding(getHomeBuildingId(zoneId)) ?? null
+): AtaGroup | null =>
+  toSignedIn(home, zoneId, 'home').getBuilding(getHomeBuildingId(zoneId))
 
 const resolveHomeDevice = (
   { home }: Managers,
   zoneId: string,
 ): AtaGroup | null => {
-  const facade = home?.getById(getHomeDeviceId(zoneId)) ?? null
+  const facade = toSignedIn(home, zoneId, 'home').getById(
+    getHomeDeviceId(zoneId),
+  )
   return facade !== null && isHomeAtaFacade(facade) ? facade : null
 }
 
@@ -176,11 +196,12 @@ const resolveClassicZone = (
   { classic }: Managers,
   zoneId: string,
 ): AtaGroup | null => {
+  const manager = toSignedIn(classic, zoneId, 'classic')
   const separator = zoneId.indexOf('_')
   const resolve = CLASSIC_RESOLVERS.get(zoneId.slice(0, Math.max(separator, 0)))
-  return classic === null || resolve === undefined
+  return resolve === undefined
     ? null
-    : resolve(classic, Number(zoneId.slice(separator + 1)))
+    : resolve(manager, Number(zoneId.slice(separator + 1)))
 }
 
 // A Home id may hold underscores, and a merged house joins two ids: each
@@ -207,6 +228,8 @@ const resolveGroup = (managers: Managers, zoneId: string): AtaGroup | null => {
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
  * @returns The group to read or to write.
+ * @throws An {@link AccountNotSignedInError} when an account the id is
+ * served by is not signed in: the zone may well exist.
  * @throws A {@link ZoneNotFoundError} when the id names no zone the
  * accounts list now.
  */

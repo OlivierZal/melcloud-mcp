@@ -185,9 +185,10 @@ export class SessionStore implements SettingManager {
 
   readonly #key: string
 
-  readonly #loaded: string
-
   readonly #store: KeyValueStore
+
+  // What the store holds of this session, as last read or written.
+  #stored: string
 
   readonly #values: Map<string, string>
 
@@ -211,7 +212,7 @@ export class SessionStore implements SettingManager {
     this.#key = key
     this.#store = store
     this.#values = values
-    this.#loaded = this.#serialize()
+    this.#stored = this.#serialize()
   }
 
   /**
@@ -270,13 +271,13 @@ export class SessionStore implements SettingManager {
   }
 
   /**
-   * Writes the session back when the SDK changed it: a fresh sign-in, a
-   * token renewed, a backoff armed or lifted. An unchanged session costs
-   * no write.
+   * Writes the session back when the SDK changed it since it was last
+   * read or written: a fresh sign-in, a token renewed, a backoff armed or
+   * lifted. An unchanged session costs no write.
    */
   public async flush(): Promise<void> {
     const serialized = this.#serialize()
-    if (serialized === this.#loaded) {
+    if (serialized === this.#stored) {
       return
     }
     await (serialized === EMPTY_SESSION
@@ -285,6 +286,7 @@ export class SessionStore implements SettingManager {
           this.#key,
           await this.#cipher.encrypt(serialized, this.#context),
         ))
+    this.#stored = serialized
   }
 
   // Keys sorted, empty values left out (the SDK stores '' for "unset"), so

@@ -1,4 +1,31 @@
 /**
+ * The zone asked for belongs to an account that is not signed in for this
+ * request: MELCloud refused its sign-in or did not answer in time, or the
+ * connector holds no credentials for it. The zone is not gone: it comes
+ * back with its account.
+ */
+export class AccountNotSignedInError extends Error {
+  public override readonly name = 'AccountNotSignedInError'
+
+  /**
+   * Names the accounts the zone waits for.
+   * @param zoneId - The zone id that cannot be reached.
+   * @param accounts - The accounts that are not signed in, by name.
+   * @param options - What the error carries beyond its message.
+   */
+  public constructor(
+    zoneId: string,
+    accounts: readonly string[],
+    options?: ErrorOptions,
+  ) {
+    super(
+      `${accounts.join(' and ')} ${accounts.length > 1 ? 'are' : 'is'} not signed in: zone "${zoneId}" cannot be reached now`,
+      options,
+    )
+  }
+}
+
+/**
  * What a failure says: an error's message, a thrown text as it is, and
  * anything else as JSON rather than as "[object Object]".
  * @param error - What was thrown.

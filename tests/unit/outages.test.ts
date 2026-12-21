@@ -19,6 +19,9 @@ const CLASSIC_SIGN_IN = '/Mitsubishi.Wifi.Client/Login/ClientLogin3'
 
 const CLASSIC_LISTING = '/Mitsubishi.Wifi.Client/User/ListDevices'
 
+// The first request of a MELCloud Home sign-in.
+const HOME_SIGN_IN = '/connect/par'
+
 const HOME_ZONES = ['homeBuildings_building-1', 'homeDevices_unit-1']
 
 const toLogger = (): Logger => ({
@@ -186,6 +189,56 @@ describe('an account in trouble', () => {
       expect.any(Error),
     )
   })
+
+  // MELCloud Home says who is signed in before what the account holds: an
+  // answer whose buildings the SDK cannot read signs in and lists nothing.
+  it('should read an account whose units MELCloud Home does not list as signed out', async () => {
+    stageWire({ isHomeBuildingDrifted: true })
+    const { store } = createMemoryStore()
+    await seedHomeSession(store)
+
+    const melcloud = await openMelcloud(
+      toTestOptions(store),
+      AbortSignal.timeout(5000),
+    )
+
+    expect(melcloud.accounts).toStrictEqual({
+      classic: 'signed_in',
+      home: 'signed_out',
+    })
+    expect(listAtaZones(melcloud).map(({ id }) => id)).toStrictEqual([
+      'buildings_1',
+      'devices_12',
+      'devices_11',
+    ])
+
+    await melcloud.close()
+  })
+
+  // A zone is not gone because its account did not answer: a widget that
+  // remembers its zone is told which account to wait for.
+  it('should say that an account is not signed in, not that its zone is gone', async () => {
+    stageWire({ classicListingStatus: 403 })
+    const { store } = createMemoryStore()
+    await seedHomeSession(store)
+    const melcloud = await openMelcloud(
+      toTestOptions(store),
+      AbortSignal.timeout(5000),
+    )
+
+    await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
+      'MELCloud Classic is not signed in: zone "buildings_1" cannot be reached now',
+    )
+    await expect(
+      writeAtaGroup(melcloud, 'mergedBuildings_1_building-1', { power: false }),
+    ).rejects.toThrow('MELCloud Classic is not signed in')
+    // An id that names nothing keeps its own answer.
+    await expect(readAtaGroup(melcloud, 'homeDevices_unknown')).rejects.toThrow(
+      'No air-to-air zone "homeDevices_unknown"',
+    )
+
+    await melcloud.close()
+  })
 })
 
 describe('an account that could not sign in', () => {
@@ -277,5 +330,107 @@ describe('a session and the credentials that opened it', () => {
 
     expect(melcloud.accounts.classic).toBe('signed_in')
     expect(toPaths(requests)).toStrictEqual([CLASSIC_SIGN_IN, CLASSIC_LISTING])
+  })
+})
+
+describe('calls made at once', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  // MELCloud throttles sign-ins, and every call opens the accounts with a
+  // client of its own: calls that arrive together take turns, and the
+  // session the first one opened serves the others.
+  it('should sign in once', async () => {
+    const requests = stageWire({ delayMs: 1 })
+    const { store } = createMemoryStore()
+
+    const calls = await Promise.all(
+      Array.from({ length: 5 }, async () =>
+        openMelcloud(toTestOptions(store), AbortSignal.timeout(5000)),
+      ),
+    )
+
+    expect(calls.map(({ accounts }) => accounts)).toStrictEqual(
+      Array.from({ length: 5 }, () => ({
+        classic: 'signed_in',
+        home: 'signed_in',
+      })),
+    )
+    expect(
+      toPaths(requests).filter((path) => path === CLASSIC_SIGN_IN),
+    ).toHaveLength(1)
+    expect(
+      toPaths(requests).filter((path) => path === HOME_SIGN_IN),
+    ).toHaveLength(1)
+
+    await Promise.all(calls.map(async (melcloud) => melcloud.close()))
+  })
+
+  // A call that runs out of time while another one opens the account has
+  // asked MELCloud nothing: the account is not served this time, and no
+  // pause is left behind for a sign-in that was never made.
+  it('should give up an account another call is still opening, nothing asked', async () => {
+    const requests = stageWire({ delayMs: 100 })
+    const { store } = createMemoryStore()
+    const logger = toLogger()
+    const first = openMelcloud(
+      toTestOptions(store, { home: null }),
+      AbortSignal.timeout(5000),
+    )
+
+    const second = await openMelcloud(
+      toTestOptions(store, { home: null, logger, openTimeoutMs: 20 }),
+      AbortSignal.timeout(5000),
+    )
+
+    expect(second.accounts.classic).toBe('signed_out')
+    expect(toPaths(requests)).toStrictEqual([CLASSIC_SIGN_IN])
+    expect(logger.error).toHaveBeenCalledWith(
+      'MELCloud Classic could not be opened:',
+      expect.objectContaining({ name: 'AbortError' }),
+    )
+
+    await second.close()
+    const opened = await first
+    await opened.close()
+    const third = await openMelcloud(
+      toTestOptions(store, { home: null }),
+      AbortSignal.timeout(5000),
+    )
+
+    expect(opened.accounts.classic).toBe('signed_in')
+    expect(third.accounts.classic).toBe('signed_in')
+    expect(toPaths(requests)).toStrictEqual([
+      CLASSIC_SIGN_IN,
+      CLASSIC_LISTING,
+      CLASSIC_LISTING,
+    ])
+
+    await third.close()
+  })
+
+  it('should present a refused password once', async () => {
+    const requests = stageWire({
+      classicLogin: { ErrorId: 1, LoginData: null },
+      delayMs: 1,
+    })
+    const { store } = createMemoryStore()
+
+    const calls = await Promise.all(
+      Array.from({ length: 5 }, async () =>
+        openMelcloud(
+          toTestOptions(store, { home: null }),
+          AbortSignal.timeout(5000),
+        ),
+      ),
+    )
+
+    expect(calls.map(({ accounts }) => accounts.classic)).toStrictEqual(
+      Array.from({ length: 5 }, () => 'signed_out'),
+    )
+    expect(toPaths(requests)).toStrictEqual([CLASSIC_SIGN_IN])
+
+    await Promise.all(calls.map(async (melcloud) => melcloud.close()))
   })
 })

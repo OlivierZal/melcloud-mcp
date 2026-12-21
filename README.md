@@ -42,7 +42,7 @@ one zone over the units of both.
 
 ## Set it up
 
-Everything below is done once, and no file is edited: what is yours is
+Everything below is done once, and you edit no file: what is yours is
 given to Cloudflare as secrets. Replace `<subdomain>` with your account's
 `workers.dev` subdomain (Cloudflare dashboard, **Workers & Pages**).
 
@@ -98,6 +98,11 @@ given to Cloudflare as secrets. Replace `<subdomain>` with your account's
    npm run deploy
    ```
 
+   Wrangler then writes the ids of those two stores into
+   `wrangler.jsonc`. You can keep that change or discard it
+   (`git checkout wrangler.jsonc`): later deploys find the stores either
+   way, and discarding it keeps `git pull` simple.
+
 ## Connect it to Claude
 
 In Claude, open the connectors page (`claude.ai/customize/connectors`),
@@ -111,15 +116,20 @@ signs in.
 
 ## Good to know
 
-- `list_ata_zones` says where each account stands: `signed_in`,
+- Every answer says where each account stands: `signed_in`,
   `signed_out` (MELCloud refused the sign-in, or did not answer in time)
   or `not_configured` (its two secrets are not set). Only the zones of
   an account that is signed in are listed, and the other account is
-  served meanwhile.
+  served meanwhile. A zone of an account that is not signed in is not
+  gone: the answer names the account, and the zone comes back with it.
 - After MELCloud refuses a sign-in, the connector does not ask it again
-  for 15 minutes (2 hours when MELCloud itself asks to slow down), so
-  that your account is not locked. A corrected secret is tried at the
-  next call.
+  for 15 minutes, so that your account is not locked. When MELCloud
+  asks to slow down, it waits as long as MELCloud says, 2 hours at the
+  most. After a sign-in that failed for another reason (MELCloud not
+  answering in time), it waits one minute. A corrected secret is tried
+  at the next call.
+- Calls made at the same moment take turns signing in, so that one
+  sign-in serves them all.
 - A change to a house that spans both accounts is sent to both. If one
   refuses it, the answer names that account, and the other keeps the
   change.
@@ -131,8 +141,10 @@ signs in.
 - If a deploy reports that a store is missing, create it with
   `npx wrangler kv namespace create OAUTH_KV` (then `SESSION_KV`) and add
   the id it prints to that store's line in `wrangler.jsonc`.
-- To stop everything, delete the Worker in the Cloudflare dashboard, and
-  the OAuth app at GitHub.
+- To stop everything, delete the Worker and its two stores (the KV
+  namespaces `melcloud-mcp-oauth-kv` and `melcloud-mcp-session-kv`) in
+  the Cloudflare dashboard, and the OAuth app at GitHub. Stores left
+  behind stop a later first deploy, which finds their names taken.
 
 ## Disclaimer
 

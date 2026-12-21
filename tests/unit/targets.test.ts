@@ -2,7 +2,10 @@ import { type AtaGroup, NoChangesError } from '@olivierzal/melcloud-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openMelcloud } from '../../src/melcloud/clients.ts'
-import { toWriteFailure } from '../../src/melcloud/failures.ts'
+import {
+  AccountNotSignedInError,
+  toWriteFailure,
+} from '../../src/melcloud/failures.ts'
 import {
   MelcloudReadError,
   readAtaGroup,
@@ -149,27 +152,54 @@ describe('the zones of the two accounts', () => {
     },
   )
 
+  // A zone is not gone because its account is not served: the answer
+  // names the account to wait for, both for a merged house.
   it.each([
-    'buildings_1',
-    'devices_11',
-    'areas_1',
-    'floors_1',
-    'homeBuildings_building-1',
-    'homeDevices_unit-1',
-    'mergedBuildings_1_building-1',
-  ])('should know no zone %j when no account is opened', async (zoneId) => {
+    ['buildings_1', 'MELCloud Classic is'],
+    ['devices_11', 'MELCloud Classic is'],
+    ['areas_1', 'MELCloud Classic is'],
+    ['floors_1', 'MELCloud Classic is'],
+    ['homeBuildings_building-1', 'MELCloud Home is'],
+    ['homeDevices_unit-1', 'MELCloud Home is'],
+    ['mergedBuildings_1_building-1', 'MELCloud Classic and MELCloud Home are'],
+  ])(
+    'should say whose sign-in zone %j waits for when no account is opened',
+    async (zoneId, accounts) => {
+      stageWire()
+      const { store } = createMemoryStore()
+      const melcloud = await openMelcloud(
+        toTestOptions(store, { classic: null, home: null }),
+        AbortSignal.timeout(5000),
+      )
+
+      expect(melcloud.accounts).toStrictEqual({
+        classic: 'not_configured',
+        home: 'not_configured',
+      })
+      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
+        AccountNotSignedInError,
+      )
+      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
+        `${accounts} not signed in: zone "${zoneId}" cannot be reached now`,
+      )
+
+      await melcloud.close()
+    },
+  )
+
+  it('should name the one account of a merged house that is not signed in', async () => {
     stageWire()
     const { store } = createMemoryStore()
     const melcloud = await openMelcloud(
-      toTestOptions(store, { classic: null, home: null }),
+      toTestOptions(store, { home: null }),
       AbortSignal.timeout(5000),
     )
 
-    expect(melcloud.accounts).toStrictEqual({
-      classic: 'not_configured',
-      home: 'not_configured',
-    })
-    expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+    expect(() =>
+      resolveAtaGroup(melcloud, 'mergedBuildings_1_building-1'),
+    ).toThrow(
+      'MELCloud Home is not signed in: zone "mergedBuildings_1_building-1" cannot be reached now',
+    )
 
     await melcloud.close()
   })

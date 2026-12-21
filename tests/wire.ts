@@ -22,11 +22,26 @@ export interface WireOptions {
   readonly classicListingStatus?: number
   readonly classicLogin?: Readonly<Record<string, unknown>>
   readonly classicWrite?: Readonly<Record<string, unknown>>
+  /**
+   * How long every answer takes, so that calls made at once overlap as
+   * they do on a network.
+   */
+  readonly delayMs?: number
+  /**
+   * A second house both accounts list, "Chalet", whose MELCloud Home ids
+   * hold underscores.
+   */
+  readonly hasSecondHouse?: boolean
   readonly homeBuildingName?: string
   readonly homeContextStatus?: number
   readonly homeSignInStatus?: number
   readonly homeWriteStatus?: number
   readonly isClassicSilent?: boolean
+  /**
+   * A building MELCloud Home answers in a shape the SDK refuses: the
+   * identity is read, no unit is listed.
+   */
+  readonly isHomeBuildingDrifted?: boolean
   readonly isHomeSilent?: boolean
 }
 
@@ -117,7 +132,7 @@ const classicBuilding = (
 // "Domicile" holds two air-to-air units, one heating, one cooling and
 // switched off, and an air-to-water one. "Garage" holds an air-to-water
 // unit alone: no zone of this connector.
-const CLASSIC_LISTING = [
+const CLASSIC_BUILDINGS = [
   classicBuilding(1, 'Domicile', [
     classicUnit({ DeviceID: 11, DeviceName: 'Salon' }),
     classicUnit(
@@ -135,6 +150,18 @@ const CLASSIC_LISTING = [
     }),
   ]),
 ]
+
+// "Chalet", the second house: one air-to-air unit on MELCloud Classic.
+const CLASSIC_CHALET = classicBuilding(3, 'Chalet', [
+  classicUnit({ BuildingID: 3, DeviceID: 31, DeviceName: 'Mezzanine' }),
+])
+
+const toClassicListing = ({
+  hasSecondHouse,
+}: WireOptions): Record<string, unknown>[] =>
+  hasSecondHouse === true
+    ? [...CLASSIC_BUILDINGS, CLASSIC_CHALET]
+    : CLASSIC_BUILDINGS
 
 const CLASSIC_GROUP_STATE = {
   FanSpeed: 3,
@@ -202,65 +229,82 @@ const homeWaterCapabilities = {
   temperatureUnit: '',
 }
 
-// One Home building with one air-to-air unit, heating at 21, and one
-// air-to-water unit, never a zone of this connector.
-const toHomeContext = (buildingName: string): Record<string, unknown> => ({
+// An air-to-air unit of MELCloud Home, heating at 21.
+const homeUnit = (id: string, name: string): Record<string, unknown> => ({
+  capabilities: homeCapabilities,
+  connectedInterfaceIdentifier: 'FE0000060403388D3DFFFE000000000000',
+  connectedInterfaceType: 'fourthGenWifi',
+  displayIcon: 'Bedroom',
+  frostProtection: null,
+  givenDisplayName: name,
+  holidayMode: null,
+  id,
+  isConnected: true,
+  isInError: false,
+  overheatProtection: null,
+  rssi: -50,
+  schedule: [],
+  scheduleEnabled: false,
+  settings: [
+    { name: 'Power', value: 'True' },
+    { name: 'OperationMode', value: 'Heat' },
+    { name: 'SetTemperature', value: '21' },
+    { name: 'SetFanSpeed', value: 'Auto' },
+    { name: 'VaneHorizontalDirection', value: 'Auto' },
+    { name: 'VaneVerticalDirection', value: 'Auto' },
+    { name: 'RoomTemperature', value: '20' },
+  ],
+  systemId: null,
+  timeZone: 'Europe/Paris',
+  unitSettings: null,
+})
+
+// An air-to-water unit of MELCloud Home: never a zone of this connector.
+const HOME_WATER_UNIT = {
+  capabilities: homeWaterCapabilities,
+  displayIcon: 'Office',
+  frostProtection: null,
+  ftcModel: 'ftC6',
+  givenDisplayName: 'Ballon',
+  holidayMode: null,
+  id: 'unit-2',
+  isConnected: true,
+  isInError: false,
+  macAddress: 'FE0000060403388D3DFFFE000000000001',
+  overheatProtection: null,
+  rssi: -55,
+  schedule: [],
+  scheduleEnabled: false,
+  settings: [],
+  timeZone: 'Europe/Paris',
+}
+
+// "Chalet", the second house: its MELCloud Home ids hold underscores.
+const HOME_CHALET = {
+  airToAirUnits: [homeUnit('unit_2_a', 'Combles')],
+  airToWaterUnits: [],
+  id: 'building_2',
+  name: 'Chalet',
+  timezone: 'Europe/Paris',
+}
+
+// One Home building with one air-to-air unit and one air-to-water unit,
+// and the second house when the scenario lists it. A drifted building
+// answers no timezone: the SDK reads the identity and refuses the rest.
+const toHomeContext = ({
+  hasSecondHouse,
+  homeBuildingName = 'Domicile',
+  isHomeBuildingDrifted,
+}: WireOptions): Record<string, unknown> => ({
   buildings: [
     {
-      airToAirUnits: [
-        {
-          capabilities: homeCapabilities,
-          connectedInterfaceIdentifier: 'FE0000060403388D3DFFFE000000000000',
-          connectedInterfaceType: 'fourthGenWifi',
-          displayIcon: 'Bedroom',
-          frostProtection: null,
-          givenDisplayName: 'Chambre',
-          holidayMode: null,
-          id: 'unit-1',
-          isConnected: true,
-          isInError: false,
-          overheatProtection: null,
-          rssi: -50,
-          schedule: [],
-          scheduleEnabled: false,
-          settings: [
-            { name: 'Power', value: 'True' },
-            { name: 'OperationMode', value: 'Heat' },
-            { name: 'SetTemperature', value: '21' },
-            { name: 'SetFanSpeed', value: 'Auto' },
-            { name: 'VaneHorizontalDirection', value: 'Auto' },
-            { name: 'VaneVerticalDirection', value: 'Auto' },
-            { name: 'RoomTemperature', value: '20' },
-          ],
-          systemId: null,
-          timeZone: 'Europe/Paris',
-          unitSettings: null,
-        },
-      ],
-      airToWaterUnits: [
-        {
-          capabilities: homeWaterCapabilities,
-          displayIcon: 'Office',
-          frostProtection: null,
-          ftcModel: 'ftC6',
-          givenDisplayName: 'Ballon',
-          holidayMode: null,
-          id: 'unit-2',
-          isConnected: true,
-          isInError: false,
-          macAddress: 'FE0000060403388D3DFFFE000000000001',
-          overheatProtection: null,
-          rssi: -55,
-          schedule: [],
-          scheduleEnabled: false,
-          settings: [],
-          timeZone: 'Europe/Paris',
-        },
-      ],
+      airToAirUnits: [homeUnit('unit-1', 'Chambre')],
+      airToWaterUnits: [HOME_WATER_UNIT],
       id: 'building-1',
-      name: buildingName,
-      timezone: 'Europe/Paris',
+      name: homeBuildingName,
+      timezone: isHomeBuildingDrifted === true ? null : 'Europe/Paris',
     },
+    ...(hasSecondHouse === true ? [HOME_CHALET] : []),
   ],
   country: 'FR',
   email: 'someone@example.com',
@@ -279,6 +323,11 @@ const toHomeContext = (buildingName: string): Record<string, unknown> => ({
 const toJson = (data: unknown, status = HTTP_OK): Response =>
   Response.json(data, { status })
 
+const wait = async (durationMs: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, durationMs)
+  })
+
 const readBody = (body: unknown): unknown => {
   if (typeof body !== 'string') {
     return null
@@ -290,8 +339,20 @@ const readBody = (body: unknown): unknown => {
   }
 }
 
-const answerClassic = (path: string, options: WireOptions): Response => {
+const answerClassic = (
+  path: string,
+  body: unknown,
+  options: WireOptions,
+): Response => {
   switch (path) {
+    case '/Mitsubishi.Wifi.Client/Device/SetAta': {
+      return toJson({
+        ...(typeof body === 'object' && body),
+        LastCommunication: '2026-12-21T07:00:00',
+        NextCommunication: '2026-12-21T07:01:00',
+        Offline: false,
+      })
+    }
     case '/Mitsubishi.Wifi.Client/Group/Get': {
       return toJson(
         {
@@ -319,7 +380,7 @@ const answerClassic = (path: string, options: WireOptions): Response => {
       )
     }
     case '/Mitsubishi.Wifi.Client/User/ListDevices': {
-      return toJson(CLASSIC_LISTING, options.classicListingStatus)
+      return toJson(toClassicListing(options), options.classicListingStatus)
     }
     default: {
       return new Response('Not found', { status: 404 })
@@ -333,10 +394,7 @@ const answerHome = (
   options: WireOptions,
 ): Response => {
   if (path === '/context') {
-    return toJson(
-      toHomeContext(options.homeBuildingName ?? 'Domicile'),
-      options.homeContextStatus,
-    )
+    return toJson(toHomeContext(options), options.homeContextStatus)
   }
   if (method === 'PUT' && path.startsWith('/monitor/ataunit/')) {
     return toJson({}, options.homeWriteStatus)
@@ -401,13 +459,19 @@ const answerHomeSignIn = (
   }
 }
 
-// A service that never answers: the request ends when it is given up.
-const untilAborted = async (signal: AbortSignal): Promise<never> =>
-  new Promise((_resolve, reject) => {
+// A service that never answers: the request ends when it is given up, on
+// the reason it is given up for, as `fetch` ends it (a `TimeoutError` for
+// a budget that ran out, which the SDK reads as a passing failure).
+const untilAborted = async (signal: AbortSignal): Promise<Response> => {
+  await new Promise<void>((resolve) => {
     signal.addEventListener('abort', () => {
-      reject(new DOMException('The request was given up', 'AbortError'))
+      resolve()
     })
   })
+  signal.throwIfAborted()
+  // Never reached: a signal that fired has just thrown its reason.
+  return Response.error()
+}
 
 /**
  * Replaces `fetch` with the MELCloud stand-in for the test that runs.
@@ -425,11 +489,11 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
       const { origin, pathname } = url
       // As `fetch` does: a request whose signal has fired is not sent.
       request.signal.throwIfAborted()
-      requests.push({
-        body: readBody(await request.text()),
-        method: request.method,
-        path: pathname,
-      })
+      const body = readBody(await request.text())
+      requests.push({ body, method: request.method, path: pathname })
+      if (options.delayMs !== undefined) {
+        await wait(options.delayMs)
+      }
       if (
         (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
         (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
@@ -437,7 +501,7 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
         return untilAborted(request.signal)
       }
       if (origin === CLASSIC_ORIGIN) {
-        return answerClassic(pathname, options)
+        return answerClassic(pathname, body, options)
       }
       if (origin === HOME_ORIGIN) {
         return answerHome(pathname, request.method, options)
