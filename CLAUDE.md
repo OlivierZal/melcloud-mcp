@@ -137,12 +137,13 @@ identity it cannot read left the step its time (fourth review,
 reproduced): the sign-in was TAKEN, the listing failed again, nothing
 paused, and every call did the same, the whole sign-in each time.
 MELCloud Classic did it too on a listing answered 401 whatever the key.
-Two rules now. The sign-in step is not begun on a budget that ran out.
-The SDK is handed no signal that has fired either, the store having
+Three rules now. The sign-in step is not begun on a budget that ran
+out. The SDK is handed no signal that has fired either, the store having
 taken what was left of the budget. And a step that changed the session
-and still does not serve leaves the pause a refusal leaves: fifteen minutes, written under the SDK's own
-setting (`loginBackoffUntil`), which every client honours, a pause
-already running left as it is. So one sign-in, then none while the pause
+and still does not serve leaves the pause a refusal leaves: fifteen
+minutes, written under the SDK's own setting (`loginBackoffUntil`),
+which every client honours, a pause already running left as it is. So
+one sign-in, then none while the pause
 lasts; the session it got is resumed at each call meanwhile and serves
 as soon as MELCloud lists. A step that signed in to nothing (MELCloud
 Classic keeps its key over a 403) leaves no pause. The connector writes
