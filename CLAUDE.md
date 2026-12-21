@@ -508,10 +508,12 @@ Conventional Commits PR titles (the squash commit IS the title), suites
 green before push, review before merge, docs updated in the same pull
 request. Deploying is the owner's act and no workflow does it.
 
-Four workflows are stubs over the family's reusables in
+Seven workflows are stubs over the family's reusables in
 OlivierZal/configs, pinned `@<sha> # vX.Y.Z` at the version of the
 `@olivierzal/configs` npm pin (`check-pins.sh` holds the pair): `ci`,
-`dependency-review`, `pr-title`, `zizmor`, plus the `dependabot` lane.
+`dependency-review`, `pr-title`, `zizmor`, the three Claude workflows
+(`claude`, `claude-code-review`, `claude-issue-triage`), plus the
+`dependabot` lane.
 
 The repository's settings are the siblings' (2026-12-21, the owner's
 word): squash merges alone, on the pull request's title, the head branch
@@ -531,17 +533,26 @@ nothing, and a deployment is `main` itself, cloned and deployed by its
 owner with their MELCloud credentials beside it. Its history is the
 released artifact, so it gets the guarantee a registry gives the others.
 
-What the family carries elsewhere and is NOT wired here yet, each
-waiting on something only the owner can set:
+What hangs on the three secrets only the owner can set is wired since
+2026-12-21:
 
-- Sonar: no `sonar-project.properties` and no `SONAR_TOKEN`, which the
-  family's gate reads as a repository that opted out (`ci / Sonar`
-  passes on that, and is required all the same, so the day Sonar is
-  wired it gates at once). Wiring it takes the SonarCloud project, the
-  token as a secret, then the properties file, in that order (a
-  properties file without the token fails the gate, by design).
-- The three Claude workflows (`claude`, `claude-code-review`,
-  `claude-issue-triage`): they need `CLAUDE_CODE_OAUTH_TOKEN`.
-- Dependabot's read of the `@olivierzal` packages takes the
-  `MY_GITHUB_PERSONAL_TOKEN` Dependabot secret `.github/dependabot.yml`
-  names. Without it, its npm updates cannot resolve the tree.
+- Sonar (`SONAR_TOKEN`): `sonar-project.properties` names the project,
+  `OlivierZal_melcloud-mcp`, and `ci / Sonar` holds the family's bar on
+  it (`check-sonar-gate.sh` of `@olivierzal/configs`: no issue, no
+  duplication, full coverage and every hotspot reviewed, on a pull
+  request's new code and on the whole of `main`). The coverage bar
+  counts what the Node suite runs. The Worker's shell is named in
+  `sonar.coverage.exclusions` for the reason `vitest.config.ts` leaves
+  it out of `coverage.include`: it runs inside workerd alone, where no
+  coverage is collected. The two lists move together, and a new source
+  file in neither reads as uncovered at Sonar.
+  The token and the properties file hold together, by the family's
+  design: the token arms the scan of the coverage leg, which then needs
+  a project to send to, and the gate refuses either one without the
+  other. The SonarCloud project comes first (imported from GitHub, its
+  automatic analysis turned off), then the token, then the file.
+- The three Claude workflows (`CLAUDE_CODE_OAUTH_TOKEN`).
+- Dependabot's read of the `@olivierzal` packages
+  (`MY_GITHUB_PERSONAL_TOKEN`, the Dependabot secret
+  `.github/dependabot.yml` names): without it, its npm updates cannot
+  resolve the tree.
