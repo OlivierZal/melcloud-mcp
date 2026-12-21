@@ -81,8 +81,9 @@ describe('mELCloud Home on the runtime of the connector', () => {
       state: { fanSpeed: 'auto', operationMode: 'heat', setTemperature: 21 },
     })
 
-    await writeAtaGroup(melcloud, 'homeDevices_unit-1', {
-      setTemperature: 22.5,
+    await writeAtaGroup(melcloud, {
+      update: { setTemperature: 22.5 },
+      zoneId: 'homeDevices_unit-1',
     })
 
     expect(requests.at(-2)).toMatchObject({

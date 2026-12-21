@@ -1,9 +1,11 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { createMcpHandler } from '@modelcontextprotocol/server'
-import { env } from 'cloudflare:workers'
+import { env, waitUntil } from 'cloudflare:workers'
 
 import { authHandler } from './auth-handler.ts'
 import { type HandlerEnvironment, toMelcloudOptions } from './environment.ts'
+import { notifyHomey } from './homey.ts'
+import { logger } from './logger.ts'
 import { createServer } from './mcp.ts'
 import { openMelcloud } from './melcloud/clients.ts'
 import { isAllowedUser, isProps } from './props.ts'
@@ -15,10 +17,15 @@ const HTTP_FORBIDDEN = 403
 const HTTP_NOT_FOUND = 404
 
 // One handler serves the endpoint and a fresh server answers each request,
-// so nothing outlives a call but what the session store wrote.
+// so nothing outlives a call but what the session store wrote, and the
+// notice a write leaves Homey, which the runtime lets finish after the
+// answer.
 const mcpHandler = createMcpHandler(() =>
-  createServer(async (abortSignal) =>
-    openMelcloud(toMelcloudOptions(env), abortSignal),
+  createServer(
+    async (abortSignal) => openMelcloud(toMelcloudOptions(env), abortSignal),
+    () => {
+      waitUntil(notifyHomey(env.HOMEY_WEBHOOK_URL, logger))
+    },
   ),
 )
 

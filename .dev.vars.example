@@ -14,6 +14,10 @@ ALLOWED_GITHUB_USER_ID=
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 
+# The address of the Homey Flow told of each write. Left empty, Homey is
+# told nothing.
+HOMEY_WEBHOOK_URL=
+
 # The MELCloud accounts. An account whose two values are left empty is
 # not opened.
 MELCLOUD_USERNAME=
