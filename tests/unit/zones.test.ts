@@ -5,12 +5,7 @@ import type {
 } from '@olivierzal/melcloud-api'
 import { describe, expect, it } from 'vitest'
 
-import {
-  listZones,
-  pairSameNameBuildings,
-  toBuildingKey,
-  toMergedZoneId,
-} from '../../src/melcloud/zones.ts'
+import { listZones } from '../../src/melcloud/zones.ts'
 
 const classicBuilding = (
   id: number,
@@ -51,11 +46,6 @@ const homeDevice = (
 })
 
 describe('the zone list', () => {
-  it('should compare building names trimmed and composed alike, case kept', () => {
-    expect(toBuildingKey(' Résidence ')).toBe('Résidence')
-    expect(toBuildingKey('domicile')).not.toBe(toBuildingKey('Domicile'))
-  })
-
   it('should list each building before what it holds, units then areas then floors', () => {
     expect(
       listZones(
@@ -110,28 +100,41 @@ describe('the zone list', () => {
     ])
   })
 
-  it('should pair a name held by exactly one building of each account', () => {
-    const pairs = pairSameNameBuildings([
-      classicBuilding(1, 'Domicile '),
-      classicBuilding(2, 'Chalet'),
-      homeBuilding('b_2', 'Domicile'),
-      homeBuilding('b_3', 'Villa'),
-    ])
-
-    expect(pairs.map((pair) => toMergedZoneId(pair))).toStrictEqual([
-      'mergedBuildings_1_b_2',
+  // The rule itself is the MELCloud client's, and tested there: these
+  // cases hold what the connector answers under it.
+  it('should list a house both accounts name alike once, over the units of both', () => {
+    expect(
+      listZones(
+        [
+          classicBuilding(1, 'Domicile ', {
+            devices: [
+              {
+                deviceType: 'ata',
+                id: 11,
+                level: 1,
+                model: 'devices',
+                name: 'Salon',
+              },
+            ],
+          }),
+          classicBuilding(2, 'Chalet'),
+        ],
+        [
+          homeBuilding('b_2', 'Domicile'),
+          homeDevice('u_1', 'Bureau', 'Domicile'),
+          homeBuilding('b_3', 'Villa'),
+        ],
+      ),
+    ).toStrictEqual([
+      { id: 'buildings_2', level: 0, name: 'Chalet' },
+      { id: 'mergedBuildings_1_b_2', level: 0, name: 'Domicile' },
+      { id: 'homeDevices_u_1', level: 1, name: 'Bureau' },
+      { id: 'devices_11', level: 1, name: 'Salon' },
+      { id: 'homeBuildings_b_3', level: 0, name: 'Villa' },
     ])
   })
 
-  it('should pair nothing for a name an account holds twice, and tell the namesakes apart', () => {
-    const zones = [
-      classicBuilding(1, 'Maison'),
-      classicBuilding(3, 'Maison'),
-      homeBuilding('b_2', 'Maison'),
-      homeDevice('unit', 'Maison', 'Maison'),
-    ]
-
-    expect(pairSameNameBuildings(zones)).toStrictEqual([])
+  it('should tell the namesakes apart when an account holds a name twice', () => {
     expect(
       listZones(
         [classicBuilding(1, 'Maison'), classicBuilding(3, 'Maison')],

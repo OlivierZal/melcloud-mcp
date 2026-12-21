@@ -155,13 +155,17 @@ a group power-off before anything is sent. The connector does not know
 it, and a power-off of its zone switches that unit off. Stated in the
 README; nothing here can carry it.
 
-**The zone list is com.melcloud's, rule for rule.** `zones.ts` is a port
-of the Homey app's `public/zones.mts`: one list over both accounts, a
-house both list under one name shown once, namesakes that cannot be
-paired tagged `[Classic]` / `[Home]`. The two files are TWINS and change
-together (the family's propagation rule). Two hosts now make the same
-decision, which is the bar for moving it into melcloud-api: not done,
-the owner's call.
+**The zone list is the MELCloud client's, the one com.melcloud shows.**
+One list over both accounts, a house both list under one name shown
+once, namesakes that cannot be paired tagged `[Classic]` / `[Home]`: the
+rule is melcloud-api's since 62.4.0 (its `/zones`), where it moved from
+the Homey app once this connector made a second host of it (the owner's
+call, 2026-12-21). Until then `zones.ts` was a twin of the app's
+`public/zones.mts`, to change together by hand. It now holds the
+connector's own part alone, the flat `{ id, level, name }` entries the
+tools answer, and `targets.ts` reads a zone id through the client's own
+helpers (a Home id may hold underscores: told by its prefix, never
+split).
 
 **One GitHub account, named by its numeric id.** A login can be renamed
 and taken up by someone else; an id cannot. `ALLOWED_GITHUB_USER_ID`
