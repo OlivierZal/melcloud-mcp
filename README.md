@@ -133,11 +133,12 @@ If you also use the MELCloud app on a Homey Pro, the connector can tell
 your Homey about each change it makes, so that the Homey shows it within
 seconds rather than at its next refresh.
 
-1. In the Homey app, create a Flow:
-   - **When**: **Logic**, **A webhook has been received**, named with a
-     long random word of your own, such as one `openssl rand -hex 16`
-     prints.
-   - **Then**: **MELCloud**, **Refresh from MELCloud**.
+1. In the Homey app, create a Flow. The app shows its cards in your
+   Homey's language:
+   - **When**: the webhook card of **Logic**, its event named with a long
+     random word of your own, such as one `openssl rand -hex 16` prints.
+   - **Then**: **MELCloud**, the card called **Refresh from MELCloud** in
+     English.
 
 2. The Flow's address is `https://webhook.homey.app/<Homey ID>/<name>`,
    `<name>` being the word you chose. The Homey app shows your Homey ID
@@ -148,6 +149,11 @@ seconds rather than at its next refresh.
    ```sh title="homey"
    npx wrangler secret put HOMEY_WEBHOOK_URL --env=""
    ```
+
+Then change a zone with the connector, and look at the Flow in the Homey
+app: it must have run. Nothing else says that a word is misspelled, Homey
+answering the same whether or not a Flow listens to it. Only a wrong Homey
+ID shows, as an error in the connector's logs.
 
 Anyone who knows the address can start that Flow: keep it to yourself.
 To stop, turn the Flow off, or remove the secret with
