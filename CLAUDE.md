@@ -124,7 +124,12 @@ it no longer exists. `targets.ts` now tells the two apart: an id is
 served by an account (both, for a merged house), and when that account
 is not signed in the answer says so and names it
 (`AccountNotSignedInError`); "no such zone" is kept for an id the
-signed-in accounts do not list. Every answer says where each account
+signed-in accounts do not list. Its text is written for whoever relays
+it, a widget or Claude in a conversation: the account, then that the
+zone is out of reach FOR NOW, then that it is not gone and comes back
+with its account, so that nobody is told to choose another zone (the
+wording is the owner's to change, and was left to this file's author on
+2026-12-21). Every answer says where each account
 stands: `accounts` is in the three tools' results, the write's included,
 and a failure, which is a text alone, ends on the same two statuses.
 
@@ -435,12 +440,13 @@ with the siblings' seven required checks (`ci / Check`,
 `zizmor / Zizmor`; `Test (Node latest)` stays out, a new Node release
 being free to break it) and Copilot's review of every pull request.
 
-Two rules go beyond the siblings': `main` can be neither force-pushed
-nor deleted. A library of the family publishes a version nobody can
-rewrite, and an app a store build; this repository publishes nothing,
-and a deployment is `main` itself, cloned and deployed by its owner with
-their MELCloud credentials beside it. Its history is the released
-artifact, so it gets the guarantee a registry gives the others.
+Two more rules hold here first, and across the family since the same
+day (the owner's word): `main` can be neither force-pushed nor deleted.
+They matter most in this repository. A library of the family publishes a
+version nobody can rewrite, and an app a store build; this one publishes
+nothing, and a deployment is `main` itself, cloned and deployed by its
+owner with their MELCloud credentials beside it. Its history is the
+released artifact, so it gets the guarantee a registry gives the others.
 
 What the family carries elsewhere and is NOT wired here yet, each
 waiting on something only the owner can set:

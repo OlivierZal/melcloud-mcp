@@ -155,16 +155,20 @@ describe('the zones of the two accounts', () => {
   // A zone is not gone because its account is not served: the answer
   // names the account to wait for, both for a merged house.
   it.each([
-    ['buildings_1', 'MELCloud Classic is'],
-    ['devices_11', 'MELCloud Classic is'],
-    ['areas_1', 'MELCloud Classic is'],
-    ['floors_1', 'MELCloud Classic is'],
-    ['homeBuildings_building-1', 'MELCloud Home is'],
-    ['homeDevices_unit-1', 'MELCloud Home is'],
-    ['mergedBuildings_1_building-1', 'MELCloud Classic and MELCloud Home are'],
+    ['buildings_1', 'MELCloud Classic is', 'account'],
+    ['devices_11', 'MELCloud Classic is', 'account'],
+    ['areas_1', 'MELCloud Classic is', 'account'],
+    ['floors_1', 'MELCloud Classic is', 'account'],
+    ['homeBuildings_building-1', 'MELCloud Home is', 'account'],
+    ['homeDevices_unit-1', 'MELCloud Home is', 'account'],
+    [
+      'mergedBuildings_1_building-1',
+      'MELCloud Classic and MELCloud Home are',
+      'accounts',
+    ],
   ])(
     'should say whose sign-in zone %j waits for when no account is opened',
-    async (zoneId, accounts) => {
+    async (zoneId, accounts, waitedFor) => {
       stageWire()
       const { store } = createMemoryStore()
       const melcloud = await openMelcloud(
@@ -180,7 +184,7 @@ describe('the zones of the two accounts', () => {
         AccountNotSignedInError,
       )
       expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
-        `${accounts} not signed in: zone "${zoneId}" cannot be reached now`,
+        `${accounts} not signed in, so zone "${zoneId}" is out of reach for now. The zone is not gone: it comes back with its ${waitedFor}`,
       )
 
       await melcloud.close()
@@ -198,7 +202,7 @@ describe('the zones of the two accounts', () => {
     expect(() =>
       resolveAtaGroup(melcloud, 'mergedBuildings_1_building-1'),
     ).toThrow(
-      'MELCloud Home is not signed in: zone "mergedBuildings_1_building-1" cannot be reached now',
+      'MELCloud Home is not signed in, so zone "mergedBuildings_1_building-1" is out of reach for now. The zone is not gone: it comes back with its account',
     )
 
     await melcloud.close()

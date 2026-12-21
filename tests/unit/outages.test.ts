@@ -227,7 +227,7 @@ describe('an account in trouble', () => {
     )
 
     await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
-      'MELCloud Classic is not signed in: zone "buildings_1" cannot be reached now',
+      'MELCloud Classic is not signed in, so zone "buildings_1" is out of reach for now. The zone is not gone: it comes back with its account',
     )
     await expect(
       writeAtaGroup(melcloud, 'mergedBuildings_1_building-1', { power: false }),
