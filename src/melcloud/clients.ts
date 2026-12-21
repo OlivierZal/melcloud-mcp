@@ -291,12 +291,13 @@ const letGo = async (
 // in it for later: the retry it defers to the end of a pause would sign in
 // on its own, from every call still open at that moment. What the opening
 // changed in the session (a sign-in, a renewed token, a pause) is stored
-// before the next call looks for it. A sign-in step that changed the
-// session and still does not serve leaves a pause behind: MELCloud took
-// the sign-in and would not list the account, which the same sign-in at
-// the next call would not change. And the credentials are that step's
-// alone: once it is over, the client it leaves cannot sign in again on
-// its own, outside the place.
+// before the next call looks for it. A sign-in step whose sign-in MELCloud
+// took, and that still does not serve, leaves a pause behind: MELCloud
+// would not list the account, which the same sign-in at the next call
+// would not change. A step that only renewed a token, or stored the SDK's
+// pause on renewals, signed in to nothing and leaves none. And the
+// credentials are that step's alone: once it is over, the client it leaves
+// cannot sign in again on its own, outside the place.
 const openOnce = async <TClient extends SessionClient, TManager>(
   {
     account,
