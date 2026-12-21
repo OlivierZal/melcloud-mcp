@@ -171,12 +171,16 @@ const toContext = ({
  * the request is served ({@link SessionStore.flush}), encrypted, under one
  * key. The account's credentials never reach the store: the SDK asks for
  * them here and gets the Worker's secrets, and what it writes back of them
- * is dropped. A stored session is BOUND to the key it sits under and to
+ * is dropped. A client that may only resume is served none: it reads the
+ * session it finds, renews its tokens, and cannot sign in. A stored
+ * session is BOUND to the key it sits under and to
  * the credentials it was opened with: under other credentials it reads as
  * no session, so a changed secret is signed in with at the next request,
  * a sign-in pause the former ones earned included.
  */
 export class SessionStore implements SettingManager {
+  readonly #canSignIn: boolean
+
   readonly #cipher: Cipher
 
   readonly #context: string
@@ -194,11 +198,13 @@ export class SessionStore implements SettingManager {
 
   private constructor(
     {
+      canSignIn,
       cipher,
       credentials,
       key,
       store,
     }: {
+      readonly canSignIn: boolean
       readonly cipher: Cipher
       readonly credentials: Credentials
       readonly key: string
@@ -206,6 +212,7 @@ export class SessionStore implements SettingManager {
     },
     values: Map<string, string>,
   ) {
+    this.#canSignIn = canSignIn
     this.#cipher = cipher
     this.#context = toContext({ credentials, key })
     this.#credentials = credentials
@@ -219,6 +226,9 @@ export class SessionStore implements SettingManager {
    * Loads an account's session, or starts an empty one when the store
    * holds none this cipher can read.
    * @param options - Where the session lives and what serves it.
+   * @param options.canSignIn - Whether the SDK is served the credentials.
+   * Without them it can resume the session and no more; the session is
+   * bound to them either way.
    * @param options.cipher - What encrypts the session at rest.
    * @param options.credentials - The account's credentials, from the
    * Worker's secrets.
@@ -227,6 +237,7 @@ export class SessionStore implements SettingManager {
    * @returns The store to hand to the SDK client.
    */
   public static async load(options: {
+    readonly canSignIn: boolean
     readonly cipher: Cipher
     readonly credentials: Credentials
     readonly key: string
@@ -241,15 +252,19 @@ export class SessionStore implements SettingManager {
   }
 
   /**
-   * Reads a setting: a credential from the secrets, anything else from the
-   * session.
+   * Reads a setting: a credential from the secrets, when this store
+   * serves them, anything else from the session.
    * @param key - The setting's name.
    * @returns Its value, if it has one.
    */
-  public readonly get = (key: string): string | undefined =>
-    CREDENTIAL_KEYS.has(key)
+  public readonly get = (key: string): string | undefined => {
+    if (!CREDENTIAL_KEYS.has(key)) {
+      return this.#values.get(key)
+    }
+    return this.#canSignIn
       ? this.#credentials[key === 'password' ? 'password' : 'username']
-      : this.#values.get(key)
+      : undefined
+  }
 
   /**
    * Writes a setting of the session; a credential is dropped.

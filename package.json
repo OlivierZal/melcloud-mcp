@@ -15,7 +15,7 @@
   "author": "Olivier Zalmanski",
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --env=\"\"",
     "dev": "wrangler dev --env dev",
     "format": "prettier . --check",
     "format:fix": "prettier . --write",

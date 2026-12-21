@@ -21,6 +21,11 @@ export interface WireOptions {
   readonly classicGroupStatus?: number
   readonly classicListingStatus?: number
   readonly classicLogin?: Readonly<Record<string, unknown>>
+  /**
+   * A context key MELCloud Classic no longer takes: a listing asked with
+   * it is answered 401, as a session that ended on MELCloud's side is.
+   */
+  readonly classicRefusedKey?: string
   readonly classicWrite?: Readonly<Record<string, unknown>>
   /**
    * How long every answer takes, so that calls made at once overlap as
@@ -323,10 +328,21 @@ const toHomeContext = ({
 const toJson = (data: unknown, status = HTTP_OK): Response =>
   Response.json(data, { status })
 
-const wait = async (durationMs: number): Promise<void> =>
+/**
+ * Lets time pass.
+ * @param durationMs - How long.
+ */
+export const wait = async (durationMs: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, durationMs)
   })
+
+// What the stand-in reads of a request to MELCloud Classic.
+interface ClassicRequest {
+  readonly body: unknown
+  readonly contextKey: string | null
+  readonly path: string
+}
 
 const readBody = (body: unknown): unknown => {
   if (typeof body !== 'string') {
@@ -340,8 +356,7 @@ const readBody = (body: unknown): unknown => {
 }
 
 const answerClassic = (
-  path: string,
-  body: unknown,
+  { body, contextKey, path }: ClassicRequest,
   options: WireOptions,
 ): Response => {
   switch (path) {
@@ -380,7 +395,9 @@ const answerClassic = (
       )
     }
     case '/Mitsubishi.Wifi.Client/User/ListDevices': {
-      return toJson(toClassicListing(options), options.classicListingStatus)
+      return contextKey === options.classicRefusedKey
+        ? new Response('Unauthorized', { status: 401 })
+        : toJson(toClassicListing(options), options.classicListingStatus)
     }
     default: {
       return new Response('Not found', { status: 404 })
@@ -459,18 +476,40 @@ const answerHomeSignIn = (
   }
 }
 
+const untilFired = async (signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    signal.addEventListener(
+      'abort',
+      () => {
+        resolve()
+      },
+      { once: true },
+    )
+  })
+
 // A service that never answers: the request ends when it is given up, on
 // the reason it is given up for, as `fetch` ends it (a `TimeoutError` for
 // a budget that ran out, which the SDK reads as a passing failure).
 const untilAborted = async (signal: AbortSignal): Promise<Response> => {
-  await new Promise<void>((resolve) => {
-    signal.addEventListener('abort', () => {
-      resolve()
-    })
-  })
+  await untilFired(signal)
   signal.throwIfAborted()
   // Never reached: a signal that fired has just thrown its reason.
   return Response.error()
+}
+
+// The time an answer takes. A request given up meanwhile ends at once, on
+// the reason it is given up for, and its answer is never delivered: what
+// `fetch` does, and what lets a test show a budget cutting a slow answer.
+const untilAnswered = async (
+  durationMs: number,
+  signal: AbortSignal,
+): Promise<void> => {
+  await Promise.race([wait(durationMs), untilFired(signal)])
+  signal.throwIfAborted()
 }
 
 /**
@@ -492,7 +531,7 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
       const body = readBody(await request.text())
       requests.push({ body, method: request.method, path: pathname })
       if (options.delayMs !== undefined) {
-        await wait(options.delayMs)
+        await untilAnswered(options.delayMs, request.signal)
       }
       if (
         (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
@@ -501,7 +540,14 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
         return untilAborted(request.signal)
       }
       if (origin === CLASSIC_ORIGIN) {
-        return answerClassic(pathname, body, options)
+        return answerClassic(
+          {
+            body,
+            contextKey: request.headers.get('X-MitsContextKey'),
+            path: pathname,
+          },
+          options,
+        )
       }
       if (origin === HOME_ORIGIN) {
         return answerHome(pathname, request.method, options)
@@ -521,11 +567,13 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
  * @param failing - The operation that fails, and the key it fails for.
  * @param failing.key - The key the store fails for.
  * @param failing.operation - The operation that fails for that key.
+ * @param failing.times - How many times it fails: always, when left out.
  * @returns The store, its entries, and the keys written in order.
  */
 export const createMemoryStore = (failing?: {
   readonly key: string
   readonly operation: 'get' | 'put'
+  readonly times?: number
 }): {
   readonly entries: Map<string, string>
   readonly store: KeyValueStore
@@ -533,12 +581,20 @@ export const createMemoryStore = (failing?: {
 } => {
   const entries = new Map<string, string>()
   const writes: string[] = []
+  let failures = 0
   const fail = (operation: 'get' | 'put', key: string): void => {
-    if (failing?.operation === operation && failing.key === key) {
-      throw new Error(
-        `KV ${operation.toUpperCase()} failed: 429 Too Many Requests`,
-      )
+    if (!(
+      failing?.operation === operation &&
+      failing.key === key &&
+      failures < (failing.times ?? Number.POSITIVE_INFINITY)
+    )) {
+      return
     }
+
+    failures += 1
+    throw new Error(
+      `KV ${operation.toUpperCase()} failed: 429 Too Many Requests`,
+    )
   }
   return {
     entries,
@@ -563,6 +619,52 @@ export const createMemoryStore = (failing?: {
   }
 }
 
+/**
+ * A store whose writes take time, as those of a store on a network do.
+ * @param store - The store to slow down.
+ * @param durationMs - How long each write takes.
+ * @returns The same store, its writes delayed.
+ */
+export const withSlowWrites = (
+  store: KeyValueStore,
+  durationMs: number,
+): KeyValueStore => ({
+  ...store,
+  put: async (key, value): Promise<void> => {
+    await wait(durationMs)
+    await store.put(key, value)
+  },
+})
+
+/**
+ * A store one read of which never answers: what a call the runtime ended
+ * while it opened an account leaves behind.
+ * @param store - The store to wrap.
+ * @param silentRead - Which of its reads never answers, counted from 1.
+ * @returns The same store, that one read left hanging, and whether that
+ * read has been asked for yet.
+ */
+export const withSilentRead = (
+  store: KeyValueStore,
+  silentRead: number,
+): { readonly store: KeyValueStore; readonly isReached: () => boolean } => {
+  let reads = 0
+  return {
+    store: {
+      ...store,
+      get: async (key): Promise<string | null> => {
+        reads += 1
+        return reads === silentRead
+          ? new Promise<never>(() => {
+              // Never settles.
+            })
+          : store.get(key)
+      },
+    },
+    isReached: () => reads >= silentRead,
+  }
+}
+
 const HOME_CREDENTIALS = {
   password: 'home-password',
   username: 'someone@example.com',
@@ -576,6 +678,7 @@ const HOME_CREDENTIALS = {
  */
 export const seedHomeSession = async (store: KeyValueStore): Promise<void> => {
   const session = await SessionStore.load({
+    canSignIn: true,
     cipher: await createCipher(TEST_ENCRYPTION_KEY),
     credentials: HOME_CREDENTIALS,
     key: 'melcloud:home',
@@ -584,6 +687,54 @@ export const seedHomeSession = async (store: KeyValueStore): Promise<void> => {
   session.set('accessToken', 'access-token')
   session.set('expiry', '2099-12-31T00:00:00.000Z')
   session.set('refreshToken', 'refresh-token')
+  await session.flush()
+}
+
+const CLASSIC_CREDENTIALS = {
+  password: 'classic-password',
+  username: 'someone@example.com',
+} as const
+
+/**
+ * Stores a MELCloud Classic session under a context key of the test's
+ * choosing, as a sign-in made earlier left it.
+ * @param store - The store the sessions are read from.
+ * @param contextKey - The context key the session holds.
+ */
+export const seedClassicSession = async (
+  store: KeyValueStore,
+  contextKey: string,
+): Promise<void> => {
+  const session = await SessionStore.load({
+    canSignIn: true,
+    cipher: await createCipher(TEST_ENCRYPTION_KEY),
+    credentials: CLASSIC_CREDENTIALS,
+    key: 'melcloud:classic',
+    store,
+  })
+  session.set('contextKey', contextKey)
+  session.set('expiry', '2099-12-31T00:00:00')
+  await session.flush()
+}
+
+/**
+ * Stores, for MELCloud Classic, the pause the SDK keeps after a sign-in
+ * that failed: no session, and no sign-in before it ends.
+ * @param store - The store the sessions are read from.
+ * @param durationMs - How long the pause still has to run.
+ */
+export const seedClassicPause = async (
+  store: KeyValueStore,
+  durationMs: number,
+): Promise<void> => {
+  const session = await SessionStore.load({
+    canSignIn: true,
+    cipher: await createCipher(TEST_ENCRYPTION_KEY),
+    credentials: CLASSIC_CREDENTIALS,
+    key: 'melcloud:classic',
+    store,
+  })
+  session.set('loginBackoffUntil', String(Date.now() + durationMs))
   await session.flush()
 }
 
@@ -598,7 +749,7 @@ export const toTestOptions = (
   store: KeyValueStore,
   overrides: Partial<MelcloudOptions> = {},
 ): MelcloudOptions => ({
-  classic: { password: 'classic-password', username: 'someone@example.com' },
+  classic: CLASSIC_CREDENTIALS,
   encryptionKey: TEST_ENCRYPTION_KEY,
   home: HOME_CREDENTIALS,
   logger: { error: vi.fn<Logger['error']>(), log: vi.fn<Logger['log']>() },

@@ -13,19 +13,7 @@ import {
   createCipher,
   SessionStore,
 } from './session-store.ts'
-import { type Managers, ACCOUNT_NAMES } from './targets.ts'
-
-/**
- * Where an account can stand for a request: left out of the configuration,
- * signed in with its units listed, or not served: MELCloud refused the
- * sign-in (wrong credentials, a throttled sign-in), or did not answer in
- * time.
- */
-export const ACCOUNT_STATUSES = [
-  'not_configured',
-  'signed_in',
-  'signed_out',
-] as const
+import { type AccountStatus, type Managers, ACCOUNT_NAMES } from './targets.ts'
 
 // One of the two accounts: what tells it from the other.
 interface Account<TClient extends SessionClient, TManager> {
@@ -36,8 +24,23 @@ interface Account<TClient extends SessionClient, TManager> {
   readonly toManager: (client: TClient) => TManager
 }
 
-// Where an account stands for this request.
-type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
+// What one call brings to the opening of one account.
+interface Attempt<TClient extends SessionClient, TManager> {
+  readonly account: Account<TClient, TManager>
+  readonly budget: Budget
+  readonly credentials: Credentials
+  readonly opening: Opening
+}
+
+// The time an account is given to open, as one call counts it: the signal
+// that ends its MELCloud requests when the time has run out, the moment
+// that happens on the isolate's clock, and what stops the count once the
+// account has answered.
+interface Budget {
+  readonly signal: AbortSignal
+  readonly until: number
+  readonly stop: () => void
+}
 
 // What a client is created with, beyond what is the same for every one.
 interface ClientSeat {
@@ -66,17 +69,19 @@ interface SessionClient {
   readonly [Symbol.dispose]: () => void
 }
 
+// The sign-in a call of this isolate is making for an account: what
+// settles once that call has stored what it got, a session or a pause, and
+// the moment its budget runs out. Past that moment it asks MELCloud
+// nothing more, whatever became of it.
+interface SignIn {
+  readonly done: Promise<unknown>
+  readonly until: number
+}
+
 /**
  * Both MELCloud accounts, opened for one request.
  */
 export interface Melcloud extends Managers {
-  /**
-   * Where each account stands for this request.
-   */
-  readonly accounts: {
-    readonly classic: AccountStatus
-    readonly home: AccountStatus
-  }
   /**
    * Ends the request: stops what the SDK armed and writes back the
    * sessions it changed. It never fails the request it ends: a session
@@ -156,30 +161,39 @@ export const toCredentials = (
 // An account is given `openTimeoutMs` to open. Past it its requests are
 // ended, whatever the SDK was waiting for (an answer, the pause before a
 // retry), so that a service that is down costs the request that budget
-// and no more. An account that opened in time keeps the request's own
+// and no more. The count is MELCloud's alone: it stops as soon as the
+// account has answered, and the time its session then takes to be stored
+// is not in it. An account that opened in time keeps the request's own
 // signal for what the tool then asks of it.
-const openInTime = async <TClient>(
+const openInTime = async <T>(
   { abortSignal, openTimeoutMs }: Opening,
-  open: (abortSignal: AbortSignal) => Promise<TClient>,
-): Promise<TClient> => {
-  const budget = new AbortController()
+  open: (budget: Budget) => Promise<T>,
+): Promise<T> => {
+  const controller = new AbortController()
   const timer = setTimeout(() => {
-    budget.abort()
+    controller.abort()
   }, openTimeoutMs)
-  try {
-    return await open(AbortSignal.any([abortSignal, budget.signal]))
-  } finally {
+  const stop = (): void => {
     clearTimeout(timer)
+  }
+  try {
+    return await open({
+      signal: AbortSignal.any([abortSignal, controller.signal]),
+      stop,
+      until: performance.now() + openTimeoutMs,
+    })
+  } finally {
+    stop()
   }
 }
 
 // MELCloud throttles sign-ins (four in seventy seconds trip it, by the
 // SDK's own count), and every call opens an account with a client of its
 // own: calls that arrive together would each sign in, and each present a
-// password MELCloud refuses. So the openings of one account take turns in
-// this isolate, and a session is stored as soon as it is opened, for the
-// next in line to resume.
-const turns = new Map<string, Promise<unknown>>()
+// password MELCloud refuses. So an isolate makes ONE sign-in at a time
+// for an account, and a call that finds one in flight waits for it
+// instead of making its own.
+const signIns = new Map<string, SignIn>()
 
 const untilGivenUp = async (abortSignal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -192,40 +206,39 @@ const untilGivenUp = async (abortSignal: AbortSignal): Promise<void> =>
     )
   })
 
-// A turn is waited for no longer than the account may take to open, so
-// an opening the runtime ended before it could step aside holds up one
-// call and no more. Given up before or while it waits, an opening asks
-// MELCloud nothing: a sign-in cut short would arm a pause for one never
-// made.
-const afterTurn = async <T>(
-  previous: Promise<unknown> | undefined,
-  abortSignal: AbortSignal,
-  open: () => Promise<T>,
-): Promise<T> => {
-  if (previous !== undefined) {
-    abortSignal.throwIfAborted()
-    await Promise.race([previous, untilGivenUp(abortSignal)])
-    abortSignal.throwIfAborted()
-  }
-  return open()
+// The sign-in in flight for an account, while it can still be asking
+// MELCloud something. One whose call has run out of time is over, whether
+// that call stepped aside or the runtime ended it before it could: left
+// to count, it would hold up every later call of the isolate.
+const getSignIn = (key: string): SignIn | undefined => {
+  const inFlight = signIns.get(key)
+  return inFlight !== undefined && inFlight.until > performance.now()
+    ? inFlight
+    : undefined
 }
 
-const inTurn = async <T>(
-  key: string,
-  abortSignal: AbortSignal,
-  open: () => Promise<T>,
-): Promise<T> => {
-  const turn = Promise.withResolvers<null>()
-  const previous = turns.get(key)
-  turns.set(key, turn.promise)
-  try {
-    return await afterTurn(previous, abortSignal, open)
-  } finally {
-    turn.resolve(null)
-    if (turns.get(key) === turn.promise) {
-      turns.delete(key)
+// Takes the place of the one call that signs in to an account, and hands
+// back what gives it up, once that call has stored what it got.
+const claimSignIn = (key: string, until: number): (() => void) => {
+  const done = Promise.withResolvers<null>()
+  const claim = { done: done.promise, until }
+  signIns.set(key, claim)
+  return (): void => {
+    done.resolve(null)
+    // A claim that outlived its budget may have been taken over: the
+    // place is then another call's to give back.
+    if (signIns.get(key) === claim) {
+      signIns.delete(key)
     }
   }
+}
+
+// A sign-in in flight is waited for no longer than this call's own budget
+// lasts: given up meanwhile, the account is not opened this time, and
+// MELCloud has been asked nothing.
+const waitFor = async ({ done }: SignIn, { signal }: Budget): Promise<void> => {
+  await Promise.race([done, untilGivenUp(signal)])
+  signal.throwIfAborted()
 }
 
 // A session that cannot be written back is reported, and signed in again
@@ -242,53 +255,111 @@ const keepSession = async (
   }
 }
 
-// The SDK's `create()` resumes the stored session or signs in from the
-// credentials the store serves, then lists the account's units once. It
-// never throws on a refused sign-in: the client then reads signed out.
-// Signed in is not enough to be served: a context key outlives a listing
-// that failed, and MELCloud Home names who is signed in before the
-// buildings the SDK may not be able to read. Without its units, an
-// account has nothing to serve.
-const openConfigured = async <TClient extends SessionClient, TManager>(
-  account: Account<TClient, TManager>,
-  credentials: Credentials,
-  opening: Opening,
+// One client over the stored session. The SDK's `create()` resumes that
+// session, or signs in when it is handed the credentials, then lists the
+// account's units once. It never throws on a refused sign-in: the client
+// then reads signed out. Signed in is not enough to be served: a context
+// key outlives a listing that failed, and MELCloud Home names who is
+// signed in before the buildings the SDK may not be able to read. Without
+// its units, an account has nothing to serve.
+//
+// A client that is not served is let go at once, with what the SDK armed
+// in it for later: the retry it defers to the end of a pause would sign in
+// on its own, from every call still open at that moment. What the opening
+// changed in the session (a sign-in, a renewed token, a pause) is stored
+// before the next call looks for it.
+const openOnce = async <TClient extends SessionClient, TManager>(
+  {
+    account,
+    budget,
+    credentials,
+    opening: { cipher, logger, store },
+  }: Attempt<TClient, TManager>,
+  canSignIn: boolean,
 ): Promise<OpenedAccount<TManager>> => {
-  const { cipher, logger, store } = opening
-  const { create, key, toManager } = account
+  const session = await SessionStore.load({
+    canSignIn,
+    cipher,
+    credentials,
+    key: account.key,
+    store,
+  })
   const listing = { hasAnswered: false }
-  const { client, session } = await openInTime(opening, async (abortSignal) =>
-    inTurn(key, abortSignal, async () => {
-      const stored = await SessionStore.load({
-        cipher,
-        credentials,
-        key,
-        store,
-      })
-      const opened = await create({
-        abortSignal,
-        events: {
-          onSyncComplete: async (): Promise<void> => {
-            listing.hasAnswered = true
-            await Promise.resolve()
-          },
-        },
-        settingManager: stored,
-      })
-      await keepSession(stored, account, logger)
-      return { client: opened, session: stored }
-    }),
-  )
-  const isServed = client.isAuthenticated() && listing.hasAnswered
+  const client = await account.create({
+    abortSignal: budget.signal,
+    events: {
+      onSyncComplete: async (): Promise<void> => {
+        listing.hasAnswered = true
+        await Promise.resolve()
+      },
+    },
+    settingManager: session,
+  })
+  if (!client.isAuthenticated() || !listing.hasAnswered) {
+    client[Symbol.dispose]()
+    await keepSession(session, account, logger)
+    return NOT_SERVED
+  }
+  budget.stop()
+  await keepSession(session, account, logger)
   return {
-    manager: isServed ? toManager(client) : null,
-    status: isServed ? 'signed_in' : 'signed_out',
+    manager: account.toManager(client),
+    status: 'signed_in',
     close: async (): Promise<void> => {
       client[Symbol.dispose]()
       await keepSession(session, account, logger)
     },
   }
 }
+
+// The sign-in of an account, one call at a time. Looking for a sign-in in
+// flight and claiming the place are one step, with nothing in between: two
+// calls can never both find the place free. A call that finds it taken
+// waits, then resumes what the other stored, and never signs in itself:
+// the other has just asked MELCloud, and a failure is not to be repeated.
+const signIn = async <TClient extends SessionClient, TManager>(
+  attempt: Attempt<TClient, TManager>,
+): Promise<OpenedAccount<TManager>> => {
+  const {
+    account: { key },
+    budget,
+  } = attempt
+  const inFlight = getSignIn(key)
+  if (inFlight !== undefined) {
+    await waitFor(inFlight, budget)
+    return openOnce(attempt, false)
+  }
+  const release = claimSignIn(key, budget.until)
+  try {
+    return await openOnce(attempt, true)
+  } finally {
+    release()
+  }
+}
+
+// An account opens in two steps at most. First it RESUMES: the client is
+// handed no credentials, so it reads the stored session, renews its
+// tokens, and can do no more. Calls that hold a session open that way side
+// by side, with a listing each and no sign-in, however long MELCloud takes
+// to answer. Only a call that finds nothing to resume signs in, in its
+// turn. A call that arrives while another signs in waits for it first, and
+// resumes what it stored.
+const openConfigured = async <TClient extends SessionClient, TManager>(
+  account: Account<TClient, TManager>,
+  credentials: Credentials,
+  opening: Opening,
+): Promise<OpenedAccount<TManager>> =>
+  openInTime(opening, async (budget) => {
+    const attempt = { account, budget, credentials, opening }
+    const inFlight = getSignIn(account.key)
+    if (inFlight !== undefined) {
+      await waitFor(inFlight, budget)
+    }
+    const resumed = await openOnce(attempt, false)
+    return inFlight !== undefined || resumed.status === 'signed_in'
+      ? resumed
+      : signIn(attempt)
+  })
 
 // One account's trouble is its own: whatever opening it throws (the store
 // not answering) is reported, and the account is not served this time.

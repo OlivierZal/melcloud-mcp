@@ -24,18 +24,44 @@ import { AccountNotSignedInError, labelFailure } from './failures.ts'
 import { type ZoneEntry, listZones } from './zones.ts'
 
 /**
- * What a signed-in account gives the connector: the SDK's facade manager
- * over that account's registry. `null` stands for an account that is not
- * configured or could not sign in.
+ * Where an account can stand for a request: left out of the configuration,
+ * signed in with its units listed, or not served: MELCloud refused the
+ * sign-in (wrong credentials, a throttled sign-in), or did not answer in
+ * time.
+ */
+export const ACCOUNT_STATUSES = [
+  'not_configured',
+  'signed_in',
+  'signed_out',
+] as const
+
+/**
+ * Where an account stands for this request.
+ */
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
+
+/**
+ * What the two accounts give the connector for a request: where each
+ * stands, and for a signed-in one the SDK's facade manager over its
+ * registry. `null` stands for an account that is not configured or could
+ * not sign in.
  */
 export interface Managers {
+  /**
+   * Where each account stands for this request.
+   */
+  readonly accounts: {
+    readonly classic: AccountStatus
+    readonly home: AccountStatus
+  }
   readonly classic: ClassicFacadeManager | null
   readonly home: HomeFacadeManager | null
 }
 
 /**
- * The zone id asked for names no zone the accounts list now: a building
- * renamed, a unit removed, an account signed out.
+ * The zone id asked for names no zone of this connector now: a building
+ * renamed, a unit removed, an account the connector holds no credentials
+ * for, or an id that is none.
  */
 export class ZoneNotFoundError extends Error {
   public override readonly name = 'ZoneNotFoundError'
@@ -116,14 +142,17 @@ export const combineAccountGroups = (
         withAccountOnFailure(home, 'home'),
       ])
 
-// The manager of the account a zone is served by. An account that is not
-// signed in has none, and its zone is then not gone but out of reach.
-const toSignedIn = <TManager>(
+// The manager of the account a zone is served by, or `null` for an account
+// the connector holds no credentials for: none of its zones is one here,
+// and there is nothing to wait for. An account that is configured and not
+// signed in has no manager either, and its zone is then not gone but out
+// of reach.
+const toServing = <TManager>(
   manager: TManager | null,
-  zoneId: string,
-  account: keyof typeof ACCOUNT_NAMES,
-): TManager => {
-  if (manager === null) {
+  { accounts }: Managers,
+  { account, zoneId }: { account: keyof typeof ACCOUNT_NAMES; zoneId: string },
+): TManager | null => {
+  if (manager === null && accounts[account] !== 'not_configured') {
     throw new AccountNotSignedInError(zoneId, [ACCOUNT_NAMES[account]])
   }
   return manager
@@ -131,11 +160,18 @@ const toSignedIn = <TManager>(
 
 // A merged house is looked up whole among the pairs the accounts list NOW,
 // never split: both halves are ids, and a Home id may hold underscores. It
-// takes both accounts: the answer names whichever is not signed in.
+// takes both accounts: with one left out of the connector there is no
+// such house, and otherwise the answer names whichever is not signed in.
 const resolveMergedBuilding = (
-  { classic, home }: Managers,
+  { accounts, classic, home }: Managers,
   zoneId: string,
 ): AtaGroup | null => {
+  if (
+    accounts.classic === 'not_configured' ||
+    accounts.home === 'not_configured'
+  ) {
+    return null
+  }
   if (classic === null || home === null) {
     throw new AccountNotSignedInError(zoneId, [
       ...(classic === null ? [ACCOUNT_NAMES.classic] : []),
@@ -155,18 +191,21 @@ const resolveMergedBuilding = (
 }
 
 const resolveHomeBuilding = (
-  { home }: Managers,
+  managers: Managers,
   zoneId: string,
 ): AtaGroup | null =>
-  toSignedIn(home, zoneId, 'home').getBuilding(getHomeBuildingId(zoneId))
+  toServing(managers.home, managers, { account: 'home', zoneId })?.getBuilding(
+    getHomeBuildingId(zoneId),
+  ) ?? null
 
 const resolveHomeDevice = (
-  { home }: Managers,
+  managers: Managers,
   zoneId: string,
 ): AtaGroup | null => {
-  const facade = toSignedIn(home, zoneId, 'home').getById(
-    getHomeDeviceId(zoneId),
-  )
+  const facade =
+    toServing(managers.home, managers, { account: 'home', zoneId })?.getById(
+      getHomeDeviceId(zoneId),
+    ) ?? null
   return facade !== null && isHomeAtaFacade(facade) ? facade : null
 }
 
@@ -191,17 +230,30 @@ const CLASSIC_RESOLVERS: ReadonlyMap<
   ['floors', (classic, id): AtaGroup | null => classic.getById('floors', id)],
 ])
 
-// A Classic zone id is its kind, an underscore, its number.
+// A Classic zone id is its kind, an underscore, its number, spelled as the
+// zone list spells it. Anything else is no zone id, wherever the account
+// stands: the id is read before the account is asked for.
 const resolveClassicZone = (
-  { classic }: Managers,
+  managers: Managers,
   zoneId: string,
 ): AtaGroup | null => {
-  const manager = toSignedIn(classic, zoneId, 'classic')
   const separator = zoneId.indexOf('_')
   const resolve = CLASSIC_RESOLVERS.get(zoneId.slice(0, Math.max(separator, 0)))
-  return resolve === undefined
-    ? null
-    : resolve(manager, Number(zoneId.slice(separator + 1)))
+  const spelling = zoneId.slice(separator + 1)
+  const id = Number(spelling)
+  if (
+    resolve === undefined ||
+    !Number.isSafeInteger(id) ||
+    id < 0 ||
+    String(id) !== spelling
+  ) {
+    return null
+  }
+  const classic = toServing(managers.classic, managers, {
+    account: 'classic',
+    zoneId,
+  })
+  return classic === null ? null : resolve(classic, id)
 }
 
 // A Home id may hold underscores, and a merged house joins two ids: each
@@ -229,9 +281,10 @@ const resolveGroup = (managers: Managers, zoneId: string): AtaGroup | null => {
  * @param zoneId - A zone id as the zone list gives it.
  * @returns The group to read or to write.
  * @throws An {@link AccountNotSignedInError} when an account the id is
- * served by is not signed in: the zone may well exist.
+ * served by is configured and not signed in: the zone may well exist.
  * @throws A {@link ZoneNotFoundError} when the id names no zone the
- * accounts list now.
+ * accounts list now, is no zone id, or is one of an account the connector
+ * holds no credentials for.
  */
 export const resolveAtaGroup = (
   managers: Managers,

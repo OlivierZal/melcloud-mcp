@@ -38,9 +38,12 @@ npm run test:coverage   # the Node suite with coverage (must remain at 100%)
 
 No check signs in anywhere or reaches MELCloud or GitHub: the suites run
 the real MELCloud client over a stand-in for the services, and the
-Worker inside the Workers runtime on your machine. One request does
-leave it: generating the types starts that runtime, which asks
-Cloudflare once for the description of a request (`cf.json`).
+Worker inside the Workers runtime on your machine. What does leave it
+is wrangler's own, when the types are generated: it starts that runtime,
+which asks Cloudflare once for the description of a request (`cf.json`);
+it asks the npm registry whether a newer wrangler exists; and it reports
+its usage to Cloudflare unless you turned that off
+(`npx wrangler telemetry disable`).
 
 ## Running it locally
 
