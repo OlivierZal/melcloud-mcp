@@ -1,0 +1,14 @@
+# Calls the family workflow of the same name in OlivierZal/configs.
+jobs:
+  triage:
+    permissions:
+      contents: read
+      issues: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    uses: OlivierZal/configs/.github/workflows/claude-issue-triage.yml@65bc706879596200f53342691a558322bf0d920c # v10.1.0
+name: claude-issue-triage
+on:
+  issues:
+    types: [opened]
+permissions: {}
