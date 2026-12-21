@@ -100,86 +100,120 @@ minutes, 2 hours after MELCloud's throttle). Under unchanged credentials
 that pause is kept, on purpose: it is what keeps a refused pair from
 locking the account. Rotating the encryption key costs one sign-in.
 
-**An account is served when it is signed in AND listed.** `signed_in`
-is that; `signed_out` is every other outcome for a configured account
-(the sign-in refused or throttled, MELCloud not answering in time, the
-store not answering); `not_configured` is an account whose two secrets
-are missing or empty. MELCloud Classic needs the second half stated:
-its client reads authenticated as soon as it holds a context key, over
-a listing that failed, so the account would read signed in with no zone,
+**An account is served when it is signed in AND listed.** `signed_in` is
+that; `signed_out` is every other outcome for a configured account (the
+sign-in refused or throttled, MELCloud not answering in time, the store
+not answering); `not_configured` is an account whose two secrets are
+missing or empty. MELCloud Classic needs the second half stated: its
+client reads authenticated as soon as it holds a context key, over a
+listing that failed, so the account would read signed in with no zone,
 and a zone id would be answered "no such zone" where the truth is that
 MELCloud did not answer. The listing's success is read off the SDK's
-`onSyncComplete`, which a failed listing never fires. MELCloud Home
-needs it as much (second review, reproduced): its client reads
-authenticated once `/context` named who is signed in, and the buildings
-beside that name may be ones the SDK refuses (a building answered with
-no timezone lists nothing), so the account read signed in with no zone.
-An account with no home fires the event too, and is served with nothing
-to list (the suite holds it). An account whose buildings cannot be read
+`onSyncComplete`, which a failed listing never fires. MELCloud Home needs
+it as much (second review, reproduced): its client reads authenticated on
+the session it holds, before any listing (melcloud-api 63.0.0; once
+`/context` had named who is signed in, until then), and the buildings
+beside that name may be ones the SDK refuses (a building answered with no
+timezone lists nothing), so the account read signed in with no zone. An
+account with no home fires the event too, and is served with nothing to
+list (the suite holds it). An account whose buildings cannot be read
 costs its listing twice, once for each step of the opening, and no
-sign-in. Until
-melcloud-api 62.4.1 it cost a sign-in at EVERY call (measured: the whole
-sign-in, at each call): the SDK judged a stored session reusable on the
-listing, so a session MELCloud Home had just accepted was signed in
-again, until MELCloud throttled it and the SDK's pause took over. The
-owner had that rule changed in the SDK (2026-12-21): a session is judged
-on what the server said of it, and the suite holds that no sign-in
-leaves. A listing that fails with NO verdict was measured the same day,
-with the real budget: a `/context` answering 500 or 503 is tried three
-times, the account's six seconds run out in the SDK's pauses between
-them, and no sign-in leaves either.
+sign-in. Until melcloud-api 62.4.1 it cost a sign-in at EVERY call
+(measured: the whole sign-in, at each call): the SDK judged a stored
+session reusable on the listing, so a session MELCloud Home had just
+accepted was signed in again, until MELCloud throttled it and the SDK's
+pause took over. The owner had that rule changed in the SDK (2026-12-21):
+a session is judged on what the server said of it, and the suite holds
+that no sign-in leaves. A listing that fails with NO verdict was measured
+the same day, with the real budget: a `/context` answering 500 or 503 is
+tried three times, the account's six seconds run out in the SDK's pauses
+between them, and no sign-in leaves either.
 
-**A sign-in that does not serve the account is not repeated.** That
-last measure held for the statuses the SDK retries, and by accident: the
+**A sign-in that does not serve the account is not repeated.** That last
+measure held for the statuses the SDK retries, and by accident: the
 sign-in step began on a budget that had run out, and failed before any
 request left. A status the SDK does not retry (403, 429, 400, 501) or an
 identity it cannot read left the step its time (fourth review,
 reproduced): the sign-in was TAKEN, the listing failed again, nothing
 paused, and every call did the same, the whole sign-in each time.
 MELCloud Classic did it too on a listing answered 401 whatever the key.
-Three rules now. The sign-in step is not begun on a budget that ran
-out. The SDK is handed no signal that has fired either, the store having
-taken what was left of the budget. And a step that changed the session
-and still does not serve leaves the pause a refusal leaves: fifteen
-minutes, written under the SDK's own setting (`loginBackoffUntil`),
-which every client honours, a pause already running left as it is. So
-one sign-in, then none while the pause
-lasts; the session it got is resumed at each call meanwhile and serves
-as soon as MELCloud lists. A step that signed in to nothing (MELCloud
-Classic keeps its key over a 403) leaves no pause. The connector writes
-a setting of the SDK's there, which the suite holds: the day the SDK
-stops honouring it, the test that counts those sign-ins turns red. For
-MELCloud Home the first sign-in itself is one too many: the SDK signs in
-over a session nobody refused, which is its rule to change, and the
-owner's to decide.
+Three rules now. The sign-in step is not begun on a budget that ran out.
+The SDK is handed no signal that has fired either, the store having taken
+what was left of the budget. And a step that signed in and still does not
+serve leaves the pause a refusal leaves: fifteen minutes, written under
+the SDK's own setting (`loginBackoffUntil`), which every client honours,
+a pause already running left as it is. So one sign-in, then none while
+the pause lasts; the session it got is resumed at each call meanwhile and
+serves as soon as MELCloud lists. A step that signed in to nothing
+(MELCloud Classic keeps its key over a 403) leaves no pause, and so does
+a step that changed the session without signing in: it read any change as
+a sign-in, and a token renewed in that step, or the SDK's pause on
+renewals, left a fifteen-minute pause for a sign-in nobody made (fifth
+review, reproduced). A sign-in is now read where the SDK says it: it
+writes back the credentials of a sign-in MELCloud took, which the store
+drops and notes (`holdSignIns`). The connector writes a setting of the
+SDK's there, which the suite holds: the day the SDK stops honouring it,
+the test that counts those sign-ins turns red.
+
+**A stored session nobody refused costs no sign-in at all.** For MELCloud
+Home that first sign-in was itself one too many over a STORED session:
+the SDK signed in over tokens nobody had refused. Its rule changed on the
+owner's word (melcloud-api 63.0.0, 2026-12-21): a session stands until
+MELCloud refuses it, as MELCloud Classic's key always did. So an account
+whose stored session meets a listing answered with no word on it, and not
+retried (a 403, a 429), costs its listing twice a call, once for each
+step of the opening, no sign-in and no pause, at the third call as at the
+first (the suite counts six listings and nothing else, on either account;
+a 400 was measured the same). A status the SDK retries (a 500, a 503)
+costs three listings, the first step's, in whose pauses the account's
+time runs out: no sign-in and no pause either, measured. The pause is
+left for the account that had nothing stored, whose sign-in MELCloud took
+without listing it. The second step is kept although it signs in to
+nothing there: only the SDK knows a listing refused with no word on the
+session from one that ended it, and MELCloud Classic keeps its key over a
+401 that only that step's sign-in recovers from. The same release ended a
+loss this connector had without knowing it. A call that ended (its time
+out, or its client gone) while MELCloud Home's token endpoint had not
+answered the renewal a 401 led to had its session cleared by the SDK, and
+then deleted what the store held: the next call made a whole sign-in,
+over a grant nobody had refused (seen red against 62.4.1: the store empty
+after the call). A request given up says nothing of the grant now, nor
+does any failure but the token endpoint's own refusal (a 400 or a 401),
+workerd's `Network connection lost.` included, which the 63.0.0 draft
+read as a refusal and signed in over (fifth review, measured on workerd).
+And the grant kept is not asked for again at every call: the SDK stores
+the pause the token endpoint asked for with the session
+(`renewalBackoffUntil`, a minute when it names none, two hours at most),
+the store carries it to the next call like any setting, and that call
+sends the endpoint nothing while it runs, where the draft sent four token
+requests (the suite holds it).
 
 **A zone whose account is not signed in is out of reach, not gone.**
-(Second review, reproduced.) The two group tools answered "no such
-zone, list the zones again" for a zone of an account that had not
-answered: a widget that remembers its zone was told at every blip that
-it no longer exists. `targets.ts` now tells the two apart: an id is
-served by an account (both, for a merged house), and when that account
-is not signed in the answer says so and names it
-(`AccountNotSignedInError`); "no such zone" is kept for an id the
-accounts do not list. The third review narrowed it twice, each case
-reproduced. An id is READ before its account is asked for: one that is
-no zone id (`nonsense`, `rooms_1`, another spelling of a number) names
-nothing wherever the accounts stand, where any id without a MELCloud
-Home prefix was answered "MELCloud Classic is not signed in" as soon as
-that account was not served. A MELCloud Home id is read by its prefix
-alone, what follows being MELCloud Home's to know: a prefix with nothing
-after it is answered like a zone of that account (fourth review, a
-remark left as it is: no client makes such an id). And an account the connector holds no
-credentials for serves no zone: its ids are answered "no such zone",
-there being nothing to wait for (`Managers` carries where each account
-stands for that). Its text is written for whoever relays
-it, a widget or Claude in a conversation: the account, then that the
-zone is out of reach FOR NOW, then that it is not gone and comes back
-with its account, so that nobody is told to choose another zone (the
-wording is the owner's to change, and was left to this file's author on
-2026-12-21). Every answer says where each account
-stands: `accounts` is in the three tools' results, the write's included,
-and a failure, which is a text alone, ends on the same two statuses.
+(Second review, reproduced.) The two group tools answered "no such zone,
+list the zones again" for a zone of an account that had not answered: a
+widget that remembers its zone was told at every blip that it no longer
+exists. `targets.ts` now tells the two apart: an id is served by an
+account (both, for a merged house), and when that account is not signed
+in the answer says so and names it (`AccountNotSignedInError`); "no such
+zone" is kept for an id the accounts do not list. The third review
+narrowed it twice, each case reproduced. An id is READ before its account
+is asked for: one that is no zone id (`nonsense`, `rooms_1`, another
+spelling of a number) names nothing wherever the accounts stand, where
+any id without a MELCloud Home prefix was answered "MELCloud Classic is
+not signed in" as soon as that account was not served. A MELCloud Home id
+is read by its prefix alone, what follows being MELCloud Home's to know:
+a prefix with nothing after it is answered like a zone of that account
+(fourth review, a remark left as it is: no client makes such an id). And
+an account the connector holds no credentials for serves no zone: its ids
+are answered "no such zone", there being nothing to wait for (`Managers`
+carries where each account stands for that). Its text is written for
+whoever relays it, a widget or Claude in a conversation: the account,
+then that the zone is out of reach FOR NOW, then that it is not gone and
+comes back with its account, so that nobody is told to choose another
+zone (the wording is the owner's to change, and was left to this file's
+author on 2026-12-21). Every answer says where each account stands:
+`accounts` is in the three tools' results, the write's included, and a
+failure, which is a text alone, ends on the same two statuses.
 
 **One account's trouble is its own.** Each account is given
 `OPEN_TIMEOUT_MS` (6 s, `src/environment.ts`) to open, out of the 12 s a
@@ -224,70 +258,83 @@ stored pause ran out (three calls, three sign-ins).
 So an account opens in two steps at most (`clients.ts`). It first
 RESUMES: the client is handed no credentials (`canSignIn`, in
 `session-store.ts`), so it reads the stored session, renews its tokens,
-and can do no more. Calls that hold a session open that way side by
-side: a listing each, no sign-in, no wait. Only a call the resume did
-not serve signs in, with time left, and an isolate makes one sign-in at
-a time for an account (`signIns`): the call that takes the place stores
-what it got, a session or the SDK's pause, before it gives the place
-back. A
-call that finds the place taken, when it arrives or once its own resume
-has failed, waits within its own budget, then resumes what was stored,
-and NEVER signs in itself: the other has just asked MELCloud, and its
-failure is not to be repeated. That rule is what keeps a refused
-password from being presented again when the pause could not even be
-stored. A client that is not served is let go at once, with the retry
-the SDK armed in it. And a call the runtime ended while it signed in
-never gives its place back: the place stops counting when that call's
-budget runs out, so the calls made later are not held up.
+and can do no more. Calls that hold a session open that way side by side:
+a listing each, no sign-in, no wait. Only a call the resume did not serve
+signs in, with time left, and an isolate makes one sign-in at a time for
+an account (`signIns`): the call that takes the place stores what it got,
+a session or the SDK's pause, before it gives the place back. A call that
+finds the place taken, when it arrives or once its own resume has failed,
+waits within its own budget, then resumes what was stored, and NEVER
+signs in itself: the other has just asked MELCloud, and its failure is
+not to be repeated. That rule is what keeps a refused password from being
+presented again when the pause could not even be stored. A client that is
+not served is let go at once, with the retry the SDK armed in it. And a
+call the runtime ended while it signed in never gives its place back: the
+place stops counting when that call's budget runs out, so the calls made
+later are not held up. The fifth review (2026-12-21, low, reproduced)
+found what that bound costs a call that is alive but slow to store: a
+refused sign-in's pause still on its way to a slow store when the budget
+ends leaves the place free, and a call arriving then presents the refused
+password once more. Left as it is: holding the place longer gives up the
+takeover a slow call's successor relies on (the suite holds it), against
+one more refused attempt at most, once per slow write. The same review
+found what the wait on arrival costs since melcloud-api 63.0.0: over a
+stored session nobody refused, another call's sign-in step lists the
+account again and signs in to nothing, and a call holding a good session
+that arrives meanwhile waits for that listing, for as long as MELCloud
+takes or its own budget lasts. Also left as it is: resuming before
+waiting, its fix, made three timing tests of the bursts fail in two full
+runs out of ten and in the CI, where waiting first fails none of ten, and
+a race in the opening is not shipped unexplained for a wait that only a
+burst over a failing listing meets.
 
-The fourth review found three ways around that design, each reproduced.
-A call whose budget ran out while it resumed still went to wait for
-whoever was signing in, on a signal that had already fired and so told
-it nothing more: it waited past its budget, the other account held up
-with it, and for ever behind a call the runtime had ended. A call no
-longer begins a wait, nor the sign-in step, once its time is out. A
-resume that found its session ended wrote back what IT had read: over
-the session another call had signed in for meanwhile, which was then
-signed in for again, or over the pause a throttled sign-in had earned,
-which was then presented again (sixty bursts of five calls on jittered
-answers: one sign-in in eighteen of them, two in thirty-eight, three in
-four; one in all sixty since). `SessionStore` counts the writes this
-isolate makes of each entry, and a store that only resumed writes over
-nothing written since it read; the store of the call that signs in
-writes all the same, its place being one call's and its word the latest.
-And a client that had signed in kept the credentials while its call
-lasted: a request of the tool answered 401 made it sign in again on its
-own, outside the place. The credentials are the sign-in step's alone
-(`endSignIn`): that request now fails, and the next call signs in, in
-its turn.
+The fourth review found three ways around that design, each reproduced. A
+call whose budget ran out while it resumed still went to wait for whoever
+was signing in, on a signal that had already fired and so told it nothing
+more: it waited past its budget, the other account held up with it, and
+for ever behind a call the runtime had ended. A call no longer begins a
+wait, nor the sign-in step, once its time is out. A resume that found its
+session ended wrote back what IT had read: over the session another call
+had signed in for meanwhile, which was then signed in for again, or over
+the pause a throttled sign-in had earned, which was then presented again
+(sixty bursts of five calls on jittered answers: one sign-in in eighteen
+of them, two in thirty-eight, three in four; one in all sixty since).
+`SessionStore` counts the writes this isolate makes of each entry, and a
+store that only resumed writes over nothing written since it read; the
+store of the call that signs in writes all the same, its place being one
+call's and its word the latest. And a client that had signed in kept the
+credentials while its call lasted: a request of the tool answered 401
+made it sign in again on its own, outside the place. The credentials are
+the sign-in step's alone (`endSignIn`): that request now fails, and the
+next call signs in, in its turn.
 
 Five calls at once sign in once, on a MELCloud that answers, refuses or
-does not answer, and so do four that hold a session MELCloud ended on
-its side: the suite holds each on Node, thirty-four mutants of the
-opening, of the store and of the zone ids are each killed, and four
-calls across four requests sign in once inside workerd. What that last test cannot show: the suite's runtime
-runs with `no_handle_cross_request_promise_resolution`, which the vitest
-pool adds, where a deployment at this compatibility date handles the
-promises of other requests. Measured apart (2026-12-21) on the runtime
-itself, workerd 2026-12-08 started on a Worker of some thirty lines,
-under the deployment's date and flags and then with the pool's: a
-request that awaits a promise another request created goes on when that
-request settles it, and behind a request its client ended it waits until
-its own limit, the promise never settling. Both settings behave alike.
-So the wait works as deployed, and a call that died holding the place
-costs what its budget bounds.
+does not answer, and so do four that hold a session MELCloud ended on its
+side: the suite holds each on Node, thirty-four mutants of the opening,
+of the store and of the zone ids are each killed, and four calls across
+four requests sign in once inside workerd. What that last test cannot
+show: the suite's runtime runs with
+`no_handle_cross_request_promise_resolution`, which the vitest pool adds,
+where a deployment at this compatibility date handles the promises of
+other requests. Measured apart (2026-12-21) on the runtime itself,
+workerd 2026-12-08 started on a Worker of some thirty lines, under the
+deployment's date and flags and then with the pool's: a request that
+awaits a promise another request created goes on when that request
+settles it, and behind a request its client ended it waits until its own
+limit, the promise never settling. Both settings behave alike. So the
+wait works as deployed, and a call that died holding the place costs what
+its budget bounds.
 
 What it costs, each measured: an account that cannot be served is opened
 twice by a call (two listings, the suite counts them); a token due for
-renewal is renewed by every call that resumes at that moment (three
-calls at once: three renewals and three writes of the session, where the
-former design made one); a sign-in that does not serve the account
-recurs once a pause, for as long as its cause lasts. What it does not
-cover: calls that land on
-different isolates share nothing but the store. Serializing them for
-good takes one object every call goes through, a Durable Object, which
-would also let a client outlive a call: a change of architecture, not
-done, the owner's call.
+renewal is renewed by every call that resumes at that moment (three calls
+at once: three renewals and three writes of the session, where the former
+design made one); a sign-in that does not serve the account recurs once a
+pause, for as long as its cause lasts. What it does not cover: calls that
+land on different isolates share nothing but the store. Serializing them
+for good takes one object every call goes through, a Durable Object,
+which would also let a client outlive a call: a change of architecture,
+not done, the owner's call.
 
 **The tools have no implicit target, and only a listed zone is one.**
 `get_ata_group_state` and `update_ata_group_state` take a zone id,
@@ -381,6 +428,14 @@ file nobody touches. A Worker deleted without its two namespaces leaves
 them behind, and a fresh deploy then stops on names that exist: the
 README's teardown names them.
 
+**One address.** Left unstated, wrangler turns on a preview address for
+every version uploaded (`preview_urls`, a warning at the first deploy),
+each running with the deployment's secrets: a version replaced since, a
+defect included, stayed reachable at its own address. `wrangler.jsonc`
+states `preview_urls: false`, and `workers_dev: true` beside it, the
+connector's address being its `workers.dev` one; the warning is gone with
+them.
+
 **`npm run dev` runs its own environment.** Once a config defines
 `secrets`, wrangler hands a local Worker the names declared there and
 no other (second review, reproduced with wrangler's own loader): the
@@ -426,28 +481,39 @@ The free plan allows 10 ms per request. The same call takes about 250 ms
 of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
 signs in). The production bundle is 2.4 MiB, 499 KiB compressed.
 
-**Not verified, because it takes a deployment:** the creation of the
-two KV namespaces by the first deploy; the CPU time on Workers itself
-(Workers Logs shows it per invocation); MELCloud Home's sign-in
-from Cloudflare's addresses (it runs on the runtime, in
-`tests/worker/home.test.ts`, against a stand-in: whether AWS Cognito
-treats those addresses differently is not known; if it refuses them the
-account reads `signed_out` and MELCloud Classic is still served);
-GitHub's and Claude's own behaviour against the deployed endpoint;
-calls that land on different isolates at once (the place of the one
-that signs in is not shared, KV has no compare-and-swap, the last writer
-wins, and a write that fails is logged); that a read of the store right
-after a write in the same isolate returns what was written, which is
-what a call that waited for a sign-in resumes (the local store is
-consistent, KV is cached); what KV's limit of one write a second on a
-key does to calls that store a session in the same second; whether
-MELCloud Home's refresh tokens can be used once only, in which case
-calls that renew side by side leave one renewal standing and the others
-refused at their next call, a sign-in then (fourth review, a suspicion:
-the stand-in renews any number of times); whether
-Cloudflare evaluates the module with the
-secrets bound when it validates an upload (`MCP_RESOURCE` is read at
-module scope: if it does not, the first deploy says so).
+**Verified by the first deployment (2026-12-21, the owner's, from `main`
+on melcloud-api 62.4.1).** The first deploy created the two KV
+namespaces, and wrangler wrote their ids into `wrangler.jsonc` of the
+clone it ran from, as foreseen. Cloudflare evaluates the module at upload
+with the secrets bound: while `MCP_RESOURCE` held a value that was no
+`https` address, the upload was refused (error 10021, the OAuth
+provider's own `resourceMetadata.resource` check), so a deployment with
+that value cannot go live; the Worker started in 173 ms. The discovery
+documents answer on the deployed host:
+`/.well-known/oauth-protected-resource/mcp` names the resource
+`MCP_RESOURCE` gives, `/.well-known/oauth-authorization-server` names
+this host for its three endpoints with PKCE (`S256`), and `/mcp` without
+a token answers `401` with its `resource_metadata` pointer. Claude added
+the connector, its GitHub sign-in went through, and a widget used the
+three tools, a write included. Read from outside with no credential, and
+from the owner's report.
+
+**Not verified yet:** the CPU time on Workers itself (Workers Logs shows
+it per invocation); MELCloud Home's sign-in from Cloudflare's addresses
+(it runs on the runtime, in `tests/worker/home.test.ts`, against a
+stand-in: whether AWS Cognito treats those addresses differently is not
+known; if it refuses them the account reads `signed_out` and MELCloud
+Classic is still served); calls that land on different isolates at once
+(the place of the one that signs in is not shared, KV has no
+compare-and-swap, the last writer wins, and a write that fails is
+logged); that a read of the store right after a write in the same isolate
+returns what was written, which is what a call that waited for a sign-in
+resumes (the local store is consistent, KV is cached); what KV's limit of
+one write a second on a key does to calls that store a session in the
+same second; whether MELCloud Home's refresh tokens can be used once
+only, in which case calls that renew side by side leave one renewal
+standing and the others refused at their next call, a sign-in then
+(fourth review, a suspicion: the stand-in renews any number of times).
 
 ## Tests
 
@@ -519,17 +585,22 @@ consent form.
 
 The fourth one (same day, one reader, on the opening the third had led
 to: six findings, one of them high) is where the pause after a sign-in
-that does not serve, the opening that ends with its budget, the writes
-a store counts and the credentials kept to the sign-in step come from.
-Its remark on the suite is acted on: a test that rested on 300 ms of
-wall time (calls open while a stored pause ends) failed on a machine
-held up 100 ms at a time, and now counts the timers left armed instead
-of waiting; the suite holds with the event loop held up 120 ms at a
-time. MELCloud Home's sign-ins are counted in the bursts, where only
-MELCloud Classic's were. What it could not break: one sign-in in flight
-over 120 random bursts, the session binding, 17 failures logged with no
-password, e-mail, token or name, no timer left after a call, 33 zone ids
-over six states of the accounts.
+that does not serve, the opening that ends with its budget, the writes a
+store counts and the credentials kept to the sign-in step come from. Its
+remark on the suite is acted on: a test that rested on 300 ms of wall
+time (calls open while a stored pause ends) failed on a machine held up
+100 ms at a time, and now counts the timers left armed instead of
+waiting; the suite holds with the event loop held up 120 ms at a time.
+MELCloud Home's sign-ins are counted in the bursts, where only MELCloud
+Classic's were. What it could not break: one sign-in in flight over 120
+random bursts, the session binding, 17 failures logged with no password,
+e-mail, token or name, no timer left after a call, 33 zone ids over six
+states of the accounts. The fifth one (same day, one reader, on
+melcloud-api 63.0.0 and the fourth's fix; eight findings, none high on
+the connector as deployed) is where the SDK's renewal pause and refusal
+rule come from, with the pause left to a sign-in alone here. Two low
+findings are left as they are, each with its reason (the place of a slow
+call and the wait on arrival, above).
 
 ## Tooling boundary (@olivierzal/configs)
 

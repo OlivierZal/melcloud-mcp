@@ -277,8 +277,9 @@ const letGo = async (
 // One client over the stored session. The SDK's `create()` resumes that
 // session, or signs in when it is handed the credentials, then lists the
 // account's units once. It never throws on a refused sign-in: the client
-// then reads signed out. Signed in is not enough to be served: a context
-// key outlives a listing that failed, and MELCloud Home names who is
+// then reads signed out. Signed in is not enough to be served: a session
+// stands until MELCloud refuses it, a context key as MELCloud Home's
+// tokens, whatever its listing answered, and MELCloud Home names who is
 // signed in before the buildings the SDK may not be able to read. Without
 // its units, an account has nothing to serve.
 //
@@ -290,12 +291,13 @@ const letGo = async (
 // in it for later: the retry it defers to the end of a pause would sign in
 // on its own, from every call still open at that moment. What the opening
 // changed in the session (a sign-in, a renewed token, a pause) is stored
-// before the next call looks for it. A sign-in step that changed the
-// session and still does not serve leaves a pause behind: MELCloud took
-// the sign-in and would not list the account, which the same sign-in at
-// the next call would not change. And the credentials are that step's
-// alone: once it is over, the client it leaves cannot sign in again on
-// its own, outside the place.
+// before the next call looks for it. A sign-in step whose sign-in MELCloud
+// took, and that still does not serve, leaves a pause behind: MELCloud
+// would not list the account, which the same sign-in at the next call
+// would not change. A step that only renewed a token, or stored the SDK's
+// pause on renewals, signed in to nothing and leaves none. And the
+// credentials are that step's alone: once it is over, the client it leaves
+// cannot sign in again on its own, outside the place.
 const openOnce = async <TClient extends SessionClient, TManager>(
   {
     account,

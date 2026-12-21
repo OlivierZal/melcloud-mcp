@@ -8,6 +8,12 @@
   // needs it to fetch a client's identity document (CIMD), the client
   // registration Claude prefers.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // One address, the one `MCP_RESOURCE` names. Left unstated, wrangler
+  // turns on a preview address for every version uploaded, each running
+  // with the same secrets: a version replaced since, a defect included,
+  // would stay reachable at its own address.
+  "workers_dev": true,
+  "preview_urls": false,
   // No id: `wrangler deploy` creates each store at the first deploy and
   // finds it again at the next ones, so this file names nothing of the
   // account it is deployed to.
