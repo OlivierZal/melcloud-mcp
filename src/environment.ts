@@ -6,8 +6,9 @@ import { type MelcloudOptions, toCredentials } from './melcloud/clients.ts'
 /**
  * The environment as the OAuth provider hands it to its handlers: what
  * `wrangler types` derives from `wrangler.jsonc`, the provider's own
- * helpers added. The MELCloud credentials are optional there: a deployment
- * may leave an account out, and only the local environment declares them.
+ * helpers added. The MELCloud credentials and the Homey address are
+ * optional there: a deployment may leave them out, and only the local
+ * environment declares them.
  */
 export interface HandlerEnvironment extends Cloudflare.Env {
   readonly OAUTH_PROVIDER: OAuthHelpers

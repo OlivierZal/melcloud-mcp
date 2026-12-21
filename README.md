@@ -127,6 +127,32 @@ control your units, and to GitHub, where you sign in. Once back in Claude,
 the three tools are available. The connector asks again each time an app
 signs in.
 
+## Keep Homey in step (optional)
+
+If you also use the MELCloud app on a Homey Pro, the connector can tell
+your Homey about each change it makes, so that the Homey shows it within
+seconds rather than at its next refresh.
+
+1. In the Homey app, create a Flow:
+   - **When**: **Logic**, **A webhook has been received**, named with a
+     long random word of your own, such as one `openssl rand -hex 16`
+     prints.
+   - **Then**: **MELCloud**, **Refresh from MELCloud**.
+
+2. The Flow's address is `https://webhook.homey.app/<Homey ID>/<name>`,
+   `<name>` being the word you chose. The Homey app shows your Homey ID
+   under **More**, **Settings**, **General**.
+
+3. Give that address to the connector.
+
+   ```sh title="homey"
+   npx wrangler secret put HOMEY_WEBHOOK_URL --env=""
+   ```
+
+Anyone who knows the address can start that Flow: keep it to yourself.
+To stop, turn the Flow off, or remove the secret with
+`npx wrangler secret delete HOMEY_WEBHOOK_URL --env=""`.
+
 ## Good to know
 
 - Every answer says where each account stands: `signed_in`,

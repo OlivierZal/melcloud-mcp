@@ -22,6 +22,10 @@ import {
   VERTICAL_VANES,
 } from './melcloud/vocabulary.ts'
 
+// What follows a write MELCloud took, before the tool answers: the host's
+// business, which tells Homey (`src/index.ts`).
+type OnWriteSent = () => void
+
 // How a tool opens both MELCloud accounts for one call.
 type OpenMelcloud = (abortSignal: AbortSignal) => Promise<Melcloud>
 
@@ -222,7 +226,11 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
   )
 }
 
-const registerUpdateTool = (server: McpServer, open: OpenMelcloud): void => {
+const registerUpdateTool = (
+  server: McpServer,
+  open: OpenMelcloud,
+  onWriteSent: OnWriteSent,
+): void => {
   server.registerTool(
     'update_ata_group_state',
     {
@@ -241,6 +249,7 @@ const registerUpdateTool = (server: McpServer, open: OpenMelcloud): void => {
     async ({ zoneId, ...update }) =>
       answer(open, async (melcloud) => {
         await writeAtaGroup(melcloud, zoneId, update)
+        onWriteSent()
         return { accounts: melcloud.accounts, requested: update, zoneId }
       }),
   )
@@ -250,9 +259,14 @@ const registerUpdateTool = (server: McpServer, open: OpenMelcloud): void => {
  * The connector's MCP server: three tools over the air-to-air groups of
  * the MELCloud accounts. A fresh server answers each request.
  * @param open - Opens both MELCloud accounts for one call.
+ * @param onWriteSent - Called once MELCloud took a write, before the tool
+ * answers.
  * @returns The server, its tools registered.
  */
-export const createServer = (open: OpenMelcloud): McpServer => {
+export const createServer = (
+  open: OpenMelcloud,
+  onWriteSent: OnWriteSent,
+): McpServer => {
   const server = new McpServer({
     name: 'melcloud',
     title: 'MELCloud',
@@ -260,6 +274,6 @@ export const createServer = (open: OpenMelcloud): McpServer => {
   })
   registerListTool(server, open)
   registerReadTool(server, open)
-  registerUpdateTool(server, open)
+  registerUpdateTool(server, open, onWriteSent)
   return server
 }

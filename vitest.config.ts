@@ -12,7 +12,12 @@ const config: ViteUserConfig = defineConfig({
   test: {
     coverage: {
       ...coverageDefaults,
-      include: ['src/melcloud/**/*.ts', 'src/github.ts', 'src/props.ts'],
+      include: [
+        'src/melcloud/**/*.ts',
+        'src/github.ts',
+        'src/homey.ts',
+        'src/props.ts',
+      ],
     },
     projects: [
       { test: { include: ['tests/unit/**/*.test.ts'], name: 'unit' } },

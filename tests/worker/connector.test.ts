@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { toCodeChallenge } from '../../src/github.ts'
-import { type WireRequest, stageWire } from '../wire.ts'
+import { TEST_HOMEY_WEBHOOK_URL } from '../secrets.ts'
+import { type WireRequest, interceptWire, stageWire } from '../wire.ts'
 
 // The connector as a client meets it, inside the runtime it is deployed
 // on: discovery, registration, consent, the GitHub sign-in (GitHub itself
@@ -80,6 +81,23 @@ const stageGithub = (githubId: number, isDown = false): void => {
       return melcloud(input, init)
     },
   )
+}
+
+// Homey's webhook relay, ahead of the stand-ins staged before it: it takes
+// the requests to the address the Worker holds, and answers them as
+// Homey's does, or as told.
+const stageHomey = (
+  answer: () => Response = () => new Response('OK'),
+): Request[] => {
+  const notices: Request[] = []
+  interceptWire(async (request, pass) => {
+    if (request.url !== TEST_HOMEY_WEBHOOK_URL) {
+      return pass()
+    }
+    notices.push(request)
+    return answer()
+  })
+  return notices
 }
 
 const register = async (session: Session): Promise<string> => {
@@ -161,11 +179,13 @@ const toAccessToken = async (
 const connect = async (): Promise<{
   readonly accessToken: string
   readonly clientId: string
+  readonly notices: Request[]
   readonly requests: WireRequest[]
   readonly session: Session
 }> => {
   const requests = stageWire()
   stageGithub(4242)
+  const notices = stageHomey()
   const session: Session = { cookies: new Map() }
   const clientId = await register(session)
   const back = toLocation(await signIn(session, clientId))
@@ -180,6 +200,7 @@ const connect = async (): Promise<{
       back.searchParams.get('code') ?? '',
     ),
     clientId,
+    notices,
     requests,
     session,
   }
@@ -228,6 +249,7 @@ const call = async (
 describe('the connector on its runtime', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('should challenge a request that carries no token, pointing at its metadata', async () => {
@@ -425,6 +447,88 @@ describe('the connector on its runtime', () => {
       requested: { operationMode: 'heat', setTemperature: 12 },
       zoneId: 'buildings_1',
     })
+  })
+
+  it('should tell Homey of a write it sent, once, at the address it holds', async () => {
+    const { accessToken, notices } = await connect()
+
+    await call(accessToken, 'tools/call', {
+      arguments: { power: false, zoneId: 'buildings_1' },
+      name: 'update_ata_group_state',
+    })
+
+    expect(notices.map(({ method, url }) => [method, url])).toStrictEqual([
+      ['GET', TEST_HOMEY_WEBHOOK_URL],
+    ])
+  })
+
+  // What writes nothing tells Homey nothing: a read, and a change refused
+  // before anything is sent.
+  it('should tell Homey nothing of a read or of a change refused before sending', async () => {
+    const { accessToken, notices } = await connect()
+
+    await call(accessToken, 'tools/call', {
+      arguments: { zoneId: 'buildings_1' },
+      name: 'get_ata_group_state',
+    })
+    const answer = await exchange(accessToken, 'tools/call', {
+      arguments: {
+        operationMode: 'cool',
+        setTemperature: 12,
+        zoneId: 'buildings_1',
+      },
+      name: 'update_ata_group_state',
+    })
+
+    expect(answer.result?.structuredContent).toBeUndefined()
+    expect(notices).toStrictEqual([])
+  })
+
+  it('should tell Homey nothing of a change MELCloud refused', async () => {
+    const { accessToken } = await connect()
+    stageWire({
+      classicWrite: {
+        AttributeErrors: { SetTemperature: ['Invalid value'] },
+        Success: false,
+      },
+    })
+    const notices = stageHomey()
+
+    const answer = await exchange(accessToken, 'tools/call', {
+      arguments: { setTemperature: 22, zoneId: 'buildings_1' },
+      name: 'update_ata_group_state',
+    })
+
+    expect(JSON.stringify(answer)).toContain('Invalid value')
+    expect(notices).toStrictEqual([])
+  })
+
+  // The notice is the runtime's to finish after the answer: what becomes
+  // of it changes nothing of what the tool answers.
+  it('should answer a write the same when Homey does not take the notice', async () => {
+    const { accessToken } = await connect()
+    const notices = stageHomey(() => {
+      throw new TypeError('Network connection lost')
+    })
+    const errors = vi.spyOn(console, 'error').mockReturnValue()
+
+    const { structuredContent } = await call(accessToken, 'tools/call', {
+      arguments: { power: false, zoneId: 'buildings_1' },
+      name: 'update_ata_group_state',
+    })
+
+    expect(structuredContent).toStrictEqual({
+      accounts: { classic: 'signed_in', home: 'not_configured' },
+      requested: { power: false },
+      zoneId: 'buildings_1',
+    })
+    expect(notices).toHaveLength(1)
+
+    await vi.waitUntil(() => errors.mock.calls.length > 0)
+
+    expect(errors.mock.calls).toStrictEqual([
+      ['Homey was not told of a write: TypeError'],
+    ])
   })
 
   it('should turn any other GitHub account away, no grant stored', async () => {

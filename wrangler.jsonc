@@ -27,7 +27,8 @@
   // confidential included: this file is public, and the same for everyone.
   // A deploy is refused while one of these is missing. The MELCloud
   // credentials are secrets too, and optional: an account whose two are
-  // left out is not opened.
+  // left out is not opened. So is `HOMEY_WEBHOOK_URL`, the address of the
+  // Homey Flow told of each write: left out, Homey is told nothing.
   "secrets": {
     "required": [
       // The numeric id of the one GitHub account allowed to sign in
@@ -50,9 +51,9 @@
   "dev": { "port": 8788 },
   // `npm run dev` runs this environment. Once `secrets` is defined,
   // wrangler hands a local Worker the names it declares and no other: the
-  // MELCloud credentials, which a deployment may leave out, are declared
-  // here, where a missing one is a warning. Nothing of it is deployed, and
-  // the stores are local.
+  // MELCloud credentials and the Homey address, which a deployment may
+  // leave out, are declared here, where a missing one is a warning.
+  // Nothing of it is deployed, and the stores are local.
   "env": {
     "dev": {
       "kv_namespaces": [{ "binding": "OAUTH_KV" }, { "binding": "SESSION_KV" }],
@@ -61,6 +62,7 @@
           "ALLOWED_GITHUB_USER_ID",
           "GITHUB_CLIENT_ID",
           "GITHUB_CLIENT_SECRET",
+          "HOMEY_WEBHOOK_URL",
           "MCP_RESOURCE",
           "MELCLOUD_HOME_PASSWORD",
           "MELCLOUD_HOME_USERNAME",

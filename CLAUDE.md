@@ -68,7 +68,9 @@ A tool call (`src/mcp.ts`) opens both MELCloud accounts
    is written back at once.
 2. The tool reads or writes through the SDK's facades (`targets.ts`
    resolves a zone id to an `AtaGroup`, `group.ts` reads and writes it,
-   `vocabulary.ts` translates names and wire numbers).
+   `vocabulary.ts` translates names and wire numbers). A write MELCloud
+   took is then told to Homey when its address is set (`src/homey.ts`,
+   below): the runtime sends that notice after the answer.
 3. `close()` disposes the clients and writes a session back only when the
    tool's own requests changed it since.
 
@@ -377,6 +379,38 @@ a group power-off before anything is sent. The connector does not know
 it, and a power-off of its zone switches that unit off. Stated in the
 README; nothing here can carry it.
 
+**Homey is told of a write, and reads MELCloud itself.** The owner's
+go, 2026-12-21, for a change made from the widget to show in the Homey
+app within seconds: it reached the app at its next sync, a minute on
+MELCloud Home and five on MELCloud Classic by the app's defaults. When
+`HOMEY_WEBHOOK_URL` is set, a write MELCloud took is followed by ONE GET
+to that address, a Homey Logic webhook
+(`https://webhook.homey.app/<Homey id>/<event>`), whose Flow runs
+com.melcloud's card "Refresh from MELCloud": the app waits out the time
+MELCloud takes to apply a write (three seconds, its CLAUDE.md says why),
+then reads MELCloud as its own sync does. The notice carries nothing, no zone and no value, so
+it is no read around the write: it is the app's sync brought forward,
+and what Homey then shows is MELCloud's. The runtime finishes it after
+the answer (`waitUntil`), within five seconds, never retried: a notice
+lost costs the wait for that sync, nothing else. A read, a change
+refused before anything is sent and a write MELCloud refused tell Homey
+nothing (the worker suite holds each, the last two seen red against a
+mutant). The tool's schema refuses a change that names no setting, the
+one write the SDK answers with nothing to send (`NoChangesError`), so a
+write that resolves is one MELCloud took. The address is the capability:
+Homey's webhooks have no authentication, so whoever knows the Homey id
+and the event name can start the Flow, which refreshes and does nothing
+more. It is a secret, never a var, called over https alone, and no line
+names it, a failure's message included, which may hold the address: a
+failure is written by its status or its error's name. Optional like the
+MELCloud credentials, it is declared in `env.dev` alone, and a
+deployment without it tells nobody. Two other ways were weighed and
+left: a webhook of the app's own (Homey's cloud webhooks,
+`homey.cloud.createWebhook`), which builds an id and a secret into every
+build of the app and has every user's Homey listen for what one owner
+uses; and a Homey API key held here, able to drive every device of the
+Homey, where one Flow suffices.
+
 **The zone list is the MELCloud client's, the one com.melcloud shows.**
 One list over both accounts, a house both list under one name shown
 once, namesakes that cannot be paired tagged `[Classic]` / `[Home]`: the
@@ -444,7 +478,7 @@ therefore NOT required at the top level, never reached a local Worker,
 whose accounts read `not_configured`. They are declared in `env.dev`,
 where a missing name is a warning and nothing is deployed, and the
 `dev` script runs that environment. It also gives the generated
-`Cloudflare.Env` its four optional names (a name some environments
+`Cloudflare.Env` its five optional names (a name some environments
 declare is optional there), which `src/environment.ts` used to add by
 hand.
 
@@ -520,7 +554,7 @@ standing and the others refused at their next call, a sign-in then
 Two vitest projects (`vitest.config.ts`).
 
 - `unit` runs on Node and holds the family's 100 % bar over
-  `src/melcloud/**`, `src/github.ts` and `src/props.ts`. The MELCloud
+  `src/melcloud/**`, `src/github.ts`, `src/homey.ts` and `src/props.ts`. The MELCloud
   layer is exercised through the REAL SDK over a stand-in for both
   services at the level of `fetch` (`tests/wire.ts`): a mock of the SDK
   would prove nothing of what the SDK does with these calls. The
