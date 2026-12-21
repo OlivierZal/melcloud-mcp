@@ -6,7 +6,7 @@ import {
   SessionStore,
 } from '../../src/melcloud/session-store.ts'
 import { TEST_ENCRYPTION_KEY } from '../secrets.ts'
-import { createMemoryStore } from '../wire.ts'
+import { createMemoryStore, wait } from '../wire.ts'
 
 const KEY = 'melcloud:classic'
 
@@ -192,5 +192,102 @@ describe('the session store', () => {
     const { session } = await load(store)
 
     expect(session.get('contextKey')).toBeUndefined()
+  })
+})
+
+describe('a session two calls hold at once', () => {
+  // A key-value store has no compare-and-swap. A call that only resumed
+  // holds the session as it read it: written back after another call
+  // stored the session it signed in for, or the pause a refusal earned,
+  // it would put the older of the two over the newer.
+  it('should not write over what another call wrote since it read, when it only resumed', async () => {
+    const store = createMemoryStore()
+    const resumed = await load(store, { canSignIn: false })
+    const signedIn = await load(store)
+    signedIn.session.set('contextKey', 'the-newer-key')
+    await signedIn.session.flush()
+
+    resumed.session.set('contextKey', 'the-older-key')
+    await resumed.session.flush()
+    const { session } = await load(store)
+
+    expect(session.get('contextKey')).toBe('the-newer-key')
+  })
+
+  // A write made while the entry is being read may or may not be in what
+  // the read returns: it counts as one this store has not read.
+  it('should take a write made while it was reading for one it has not read', async () => {
+    const store = createMemoryStore()
+    const reading = load(
+      {
+        ...store,
+        store: {
+          ...store.store,
+          get: async (key): Promise<string | null> => {
+            const payload = await store.store.get(key)
+            await wait(20)
+            return payload
+          },
+        },
+      },
+      { canSignIn: false },
+    )
+    const signedIn = await load(store)
+    signedIn.session.set('contextKey', 'the-newer-key')
+    await signedIn.session.flush()
+    const resumed = await reading
+
+    resumed.session.set('contextKey', 'the-older-key')
+    await resumed.session.flush()
+    const { session } = await load(store)
+
+    expect(session.get('contextKey')).toBe('the-newer-key')
+  })
+
+  // The call that signs in holds its place alone, and what it got from
+  // MELCloud is the latest word: it is stored whatever was written since.
+  it('should write whatever was written meanwhile, when it is the call that signs in', async () => {
+    const store = createMemoryStore()
+    const signedIn = await load(store)
+    const resumed = await load(store, { canSignIn: false })
+    resumed.session.set('contextKey', 'a-renewed-key')
+    await resumed.session.flush()
+
+    signedIn.session.set('contextKey', 'the-key-it-signed-in-for')
+    await signedIn.session.flush()
+    const { session } = await load(store)
+
+    expect(session.get('contextKey')).toBe('the-key-it-signed-in-for')
+  })
+
+  // Once its sign-in step is over, that call's store is one that resumed:
+  // it serves no credential, and writes over nothing newer.
+  it('should serve no credential and write over nothing newer once its sign-in step is over', async () => {
+    const store = createMemoryStore()
+    const first = await load(store)
+    first.session.endSignIn()
+    const second = await load(store)
+    second.session.set('contextKey', 'the-newer-key')
+    await second.session.flush()
+
+    first.session.set('contextKey', 'the-older-key')
+    await first.session.flush()
+    const { session } = await load(store)
+
+    expect(first.session.get('password')).toBeUndefined()
+    expect(session.get('contextKey')).toBe('the-newer-key')
+  })
+
+  // What a store wrote itself is what it holds: it goes on writing.
+  it('should go on writing what it changes itself', async () => {
+    const store = createMemoryStore()
+    const { session } = await load(store, { canSignIn: false })
+    session.set('accessToken', 'renewed-once')
+    await session.flush()
+    session.set('accessToken', 'renewed-twice')
+    await session.flush()
+    const read = await load(store)
+
+    expect(read.session.get('accessToken')).toBe('renewed-twice')
   })
 })

@@ -134,6 +134,23 @@ const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(['password', 'username'])
 // A session with nothing in it, as it serializes.
 const EMPTY_SESSION = '{}'
 
+// The SDK's own setting for its pause on sign-ins: the instant, in epoch
+// milliseconds, before which a client signs in to nothing. The SDK writes
+// it after a sign-in that FAILED, and every client honours it.
+const SIGN_IN_PAUSE_KEY = 'loginBackoffUntil'
+
+// How long a sign-in that did not serve the account holds the next one
+// back: the fifteen minutes the SDK keeps after a refusal.
+const SIGN_IN_PAUSE_MS = 900_000
+
+// How many times this isolate has written each entry. A key-value store
+// has no compare-and-swap and calls open an account side by side: this is
+// what lets a store that only resumed tell that another call wrote the
+// entry after it read it.
+const writes = new Map<string, number>()
+
+const countWrites = (key: string): number => writes.get(key) ?? 0
+
 const isStringRecord = (value: unknown): value is Record<string, string> =>
   typeof value === 'object' &&
   value !== null &&
@@ -176,10 +193,12 @@ const toContext = ({
  * session is BOUND to the key it sits under and to
  * the credentials it was opened with: under other credentials it reads as
  * no session, so a changed secret is signed in with at the next request,
- * a sign-in pause the former ones earned included.
+ * a sign-in pause the former ones earned included. And a store that only
+ * resumed never writes over what another call of the isolate wrote since
+ * it read the entry: what it holds is then the older of the two.
  */
 export class SessionStore implements SettingManager {
-  readonly #canSignIn: boolean
+  #canSignIn: boolean
 
   readonly #cipher: Cipher
 
@@ -188,6 +207,10 @@ export class SessionStore implements SettingManager {
   readonly #credentials: Credentials
 
   readonly #key: string
+
+  // How many writes of the entry this isolate had made when this store
+  // last read or wrote it.
+  #seen: number
 
   readonly #store: KeyValueStore
 
@@ -210,13 +233,14 @@ export class SessionStore implements SettingManager {
       readonly key: string
       readonly store: KeyValueStore
     },
-    values: Map<string, string>,
+    { seen, values }: { seen: number; values: Map<string, string> },
   ) {
     this.#canSignIn = canSignIn
     this.#cipher = cipher
     this.#context = toContext({ credentials, key })
     this.#credentials = credentials
     this.#key = key
+    this.#seen = seen
     this.#store = store
     this.#values = values
     this.#stored = this.#serialize()
@@ -243,12 +267,15 @@ export class SessionStore implements SettingManager {
     readonly key: string
     readonly store: KeyValueStore
   }): Promise<SessionStore> {
+    // Counted before the read: a write made while it is in flight may or
+    // may not be in what it returns.
+    const seen = countWrites(options.key)
     const payload = await options.store.get(options.key)
     const text =
       payload === null
         ? null
         : await options.cipher.decrypt(payload, toContext(options))
-    return new SessionStore(options, parseSession(text))
+    return new SessionStore(options, { seen, values: parseSession(text) })
   }
 
   /**
@@ -285,15 +312,27 @@ export class SessionStore implements SettingManager {
   }
 
   /**
+   * Ends what the sign-in step alone may do: from here on the SDK is
+   * served no credentials, so that a client never signs in outside that
+   * step, and this store writes as one that resumed.
+   */
+  public endSignIn(): void {
+    this.#canSignIn = false
+  }
+
+  /**
    * Writes the session back when the SDK changed it since it was last
    * read or written: a fresh sign-in, a token renewed, a backoff armed or
-   * lifted. An unchanged session costs no write.
+   * lifted. An unchanged session costs no write, and neither does one
+   * that another call has written over since.
    */
   public async flush(): Promise<void> {
     const serialized = this.#serialize()
-    if (serialized === this.#stored) {
+    if (serialized === this.#stored || this.#isOutdated()) {
       return
     }
+    this.#seen = countWrites(this.#key) + 1
+    writes.set(this.#key, this.#seen)
     await (serialized === EMPTY_SESSION
       ? this.#store.delete(this.#key)
       : this.#store.put(
@@ -301,6 +340,34 @@ export class SessionStore implements SettingManager {
           await this.#cipher.encrypt(serialized, this.#context),
         ))
     this.#stored = serialized
+  }
+
+  /**
+   * Holds the account's next sign-in back when the sign-in step changed
+   * the session and the account is still not served: a sign-in MELCloud
+   * took, then a listing it would not answer. Signing in again changes
+   * nothing, and MELCloud throttles sign-ins. The SDK pauses that way
+   * itself after a sign-in that failed: a pause that is running, its own
+   * included, is left as it is.
+   */
+  public holdSignIns(): void {
+    if (
+      !this.#canSignIn ||
+      this.#serialize() === this.#stored ||
+      Number(this.#values.get(SIGN_IN_PAUSE_KEY)) > Date.now()
+    ) {
+      return
+    }
+    this.#values.set(SIGN_IN_PAUSE_KEY, String(Date.now() + SIGN_IN_PAUSE_MS))
+  }
+
+  // A store that only resumed read the entry at some point, and another
+  // call of this isolate may have written it since: the session a sign-in
+  // got, the pause a refusal earned. The store of the call that signs in
+  // writes all the same: that place is one call's at a time, and what it
+  // got from MELCloud is the latest word.
+  #isOutdated(): boolean {
+    return !this.#canSignIn && countWrites(this.#key) !== this.#seen
   }
 
   // Keys sorted, empty values left out (the SDK stores '' for "unset"), so
