@@ -191,7 +191,8 @@ describe('an account in trouble', () => {
   })
 
   // MELCloud Home says who is signed in before what the account holds: an
-  // answer whose buildings the SDK cannot read signs in and lists nothing.
+  // answer whose buildings the SDK cannot read names the user and lists
+  // nothing.
   it('should read an account whose units MELCloud Home does not list as signed out', async () => {
     stageWire({ isHomeBuildingDrifted: true })
     const { store } = createMemoryStore()
@@ -217,6 +218,25 @@ describe('an account in trouble', () => {
 
   // A zone is not gone because its account did not answer: a widget that
   // remembers its zone is told which account to wait for.
+  // Its session was accepted before its buildings were read, so it is
+  // kept: a sign-in would be answered the same buildings, at every call,
+  // on a sign-in MELCloud throttles (the SDK's rule since 62.4.1; until
+  // then every call of such an account signed in).
+  it('should keep the session of such an account, and not sign in again', async () => {
+    const requests = stageWire({ isHomeBuildingDrifted: true })
+    const { store } = createMemoryStore()
+    await seedHomeSession(store)
+
+    const melcloud = await openMelcloud(
+      toTestOptions(store, { classic: null }),
+      AbortSignal.timeout(5000),
+    )
+    await melcloud.close()
+
+    expect(melcloud.accounts.home).toBe('signed_out')
+    expect(toPaths(requests)).not.toContain(HOME_SIGN_IN)
+  })
+
   it('should say that an account is not signed in, not that its zone is gone', async () => {
     stageWire({ classicListingStatus: 403 })
     const { store } = createMemoryStore()
