@@ -108,13 +108,17 @@ authenticated once `/context` named who is signed in, and the buildings
 beside that name may be ones the SDK refuses (a building answered with
 no timezone lists nothing), so the account read signed in with no zone.
 An account with no home fires the event too, and is served with nothing
-to list. One limit remains, which is the SDK's: it judges a stored
-session reusable on the listing, so while MELCloud Home answers such a
-payload EVERY call signs in again (measured: the whole sign-in, at each
-call), until MELCloud throttles it and the SDK's pause takes over. A
-client that lives one call has no "last known state" to fall back on.
-Changing that rule is a change to the SDK's session logic, the owner's
-to decide.
+to list. Such an account costs its listing and nothing more. Until
+melcloud-api 62.4.1 it cost a sign-in at EVERY call (measured: the whole
+sign-in, at each call): the SDK judged a stored session reusable on the
+listing, so a session MELCloud Home had just accepted was signed in
+again, until MELCloud throttled it and the SDK's pause took over. The
+owner had that rule changed in the SDK (2026-12-21): a session is judged
+on what the server said of it, and the suite holds that no sign-in
+leaves. A listing that fails with NO verdict was measured the same day,
+with the real budget: a `/context` answering 500 or 503 is tried three
+times, the account's six seconds run out in the SDK's pauses between
+them, and no sign-in leaves either.
 
 **A zone whose account is not signed in is out of reach, not gone.**
 (Second review, reproduced.) The two group tools answered "no such
