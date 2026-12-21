@@ -31,7 +31,7 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.4.2",
     "@modelcontextprotocol/server": "2.5.0",
-    "@olivierzal/melcloud-api": "62.3.1",
+    "@olivierzal/melcloud-api": "62.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
