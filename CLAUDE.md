@@ -54,19 +54,23 @@ valid token goes to the MCP handler, everything else to
 A tool call (`src/mcp.ts`) opens both MELCloud accounts
 (`src/melcloud/clients.ts`), answers, and closes them whatever happened:
 
-1. Each account's session is read from KV and decrypted
-   (`session-store.ts`), and the SDK's `create()` resumes it or signs in
-   from the Worker's secrets, then lists the account's units once.
+1. Each account's opening takes its turn among the calls of the isolate
+   (below). Its session is read from KV and decrypted
+   (`session-store.ts`), the SDK's `create()` resumes it or signs in
+   from the Worker's secrets, then lists the account's units once, and
+   a session the opening changed is written back at once.
 2. The tool reads or writes through the SDK's facades (`targets.ts`
    resolves a zone id to an `AtaGroup`, `group.ts` reads and writes it,
    `vocabulary.ts` translates names and wire numbers).
 3. `close()` disposes the clients and writes a session back only when the
-   SDK changed it.
+   tool's own requests changed it since.
 
-Nothing outlives a call but the two KV entries. That is by design, not a
-shortcut: an isolate can be cold on every call, so no state is kept in
-memory, no periodic sync is armed (`syncIntervalMinutes: false`), and
-the registry is listed fresh each time.
+Nothing a call needs outlives it but the two KV entries. That is by
+design, not a shortcut: an isolate can be cold on every call, so no
+MELCloud state is kept in memory, no periodic sync is armed
+(`syncIntervalMinutes: false`), and the registry is listed fresh each
+time. The one thing an isolate remembers is whose turn it is to open an
+account, which a cold isolate has no need of.
 
 ## Decisions, and what was measured
 
@@ -98,9 +102,31 @@ its client reads authenticated as soon as it holds a context key, over
 a listing that failed, so the account would read signed in with no zone,
 and a zone id would be answered "no such zone" where the truth is that
 MELCloud did not answer. The listing's success is read off the SDK's
-`onSyncComplete`, which a failed listing never fires. MELCloud Home's
-client only reads authenticated once its listing gave an identity (or
-for an account with no home, which has nothing to list).
+`onSyncComplete`, which a failed listing never fires. MELCloud Home
+needs it as much (second review, reproduced): its client reads
+authenticated once `/context` named who is signed in, and the buildings
+beside that name may be ones the SDK refuses (a building answered with
+no timezone lists nothing), so the account read signed in with no zone.
+An account with no home fires the event too, and is served with nothing
+to list. One limit remains, which is the SDK's: it judges a stored
+session reusable on the listing, so while MELCloud Home answers such a
+payload EVERY call signs in again (measured: the whole sign-in, at each
+call), until MELCloud throttles it and the SDK's pause takes over. A
+client that lives one call has no "last known state" to fall back on.
+Changing that rule is a change to the SDK's session logic, the owner's
+to decide.
+
+**A zone whose account is not signed in is out of reach, not gone.**
+(Second review, reproduced.) The two group tools answered "no such
+zone, list the zones again" for a zone of an account that had not
+answered: a widget that remembers its zone was told at every blip that
+it no longer exists. `targets.ts` now tells the two apart: an id is
+served by an account (both, for a merged house), and when that account
+is not signed in the answer says so and names it
+(`AccountNotSignedInError`); "no such zone" is kept for an id the
+signed-in accounts do not list. Every answer says where each account
+stands: `accounts` is in the three tools' results, the write's included,
+and a failure, which is a text alone, ends on the same two statuses.
 
 **One account's trouble is its own.** Each account is given
 `OPEN_TIMEOUT_MS` (6 s, `src/environment.ts`) to open, out of the 12 s a
@@ -113,6 +139,28 @@ the healthy account opened with a dead signal and every request the tool
 then made of it was refused. Whatever opening an account throws is
 logged and contained the same way, and a session that cannot be written
 back is logged, never turned into the failure of a call that was served.
+
+**The openings of one account take turns.** MELCloud throttles sign-ins
+(four in seventy seconds trip it, by the SDK's own count), and the
+SDK's protections, one sign-in at a time and a stored pause after a
+refusal, belong to ONE client: here every call builds its own.
+Reproduced by the second review: five calls made at once, no usable
+session stored, made five sign-ins on each account, and five attempts
+with a password MELCloud refuses, the pause stored only afterwards. So
+the openings of an account wait for one another in the isolate
+(`inTurn`, `clients.ts`), and a session is written back as soon as it
+is opened: the next in line resumes it, or finds the pause, and asks
+MELCloud nothing more than its listing. Five calls now sign in once;
+the suite holds it on Node and, four calls across four requests, inside
+workerd. A turn is waited for within the account's own budget: a call
+that runs out of it while waiting gives the account up for this time
+and makes NO request (a sign-in cut short would arm the SDK's
+one-minute pause for a sign-in never made), and an opening the runtime
+ended before it could step aside holds up one call. What it does not
+cover: calls that land on different isolates each have their own
+turns. Serializing them for good takes one object every call goes
+through, a Durable Object, which would also let a client outlive a
+call: a change of architecture, not done, the owner's call.
 
 **The tools have no implicit target, and only a listed zone is one.**
 `get_ata_group_state` and `update_ata_group_state` take a zone id,
@@ -187,17 +235,36 @@ that they started the sign-in. It also removes a secret from the setup.
 Everything a client states about itself is escaped before it meets the
 page.
 
-**A deployment edits no file.** The repository is public and the same
-for everyone, so `wrangler.jsonc` names nothing of the account it is
-deployed to. Everything a deployment sets is a Worker secret, the two
+**A deployment needs no file edited.** The repository is public and the
+same for everyone, so `wrangler.jsonc` names nothing of the account it
+is deployed to. Everything a deployment sets is a Worker secret, the two
 values that are not confidential included (`MCP_RESOURCE`,
 `ALLOWED_GITHUB_USER_ID`): `secrets.required` lists them, so a deploy is
 refused while one is missing and their types are generated. The two KV
 bindings carry no id: wrangler creates each namespace at the first
 deploy and finds it again afterwards (its automatic provisioning, on by
-default in 4.173). That last point is read in wrangler and NOT verified
-here, a deploy being the owner's: the README says what to do if a deploy
-asks for a namespace.
+default in 4.173). Read in wrangler and NOT run here, a deploy being the
+owner's. One thing wrangler does on its own (second review, read in
+4.173.1, `writeProvisionedIdsToConfig`): after a first deploy from a
+terminal it writes the two ids INTO `wrangler.jsonc`, re-indented, which
+it skips in CI or without a TTY. No flag turns it off for a deploy. The
+change is the deployer's to keep or to discard, later deploys finding
+the stores either way, and the README says so rather than promise a
+file nobody touches. A Worker deleted without its two namespaces leaves
+them behind, and a fresh deploy then stops on names that exist: the
+README's teardown names them.
+
+**`npm run dev` runs its own environment.** Once a config defines
+`secrets`, wrangler hands a local Worker the names declared there and
+no other (second review, reproduced with wrangler's own loader): the
+MELCloud credentials, which a deployment may leave out and which are
+therefore NOT required at the top level, never reached a local Worker,
+whose accounts read `not_configured`. They are declared in `env.dev`,
+where a missing name is a warning and nothing is deployed, and the
+`dev` script runs that environment. It also gives the generated
+`Cloudflare.Env` its four optional names (a name some environments
+declare is optional there), which `src/environment.ts` used to add by
+hand.
 
 **`MCP_RESOURCE` must be the deployed address, exactly.** Access tokens
 are bound to it. Measured under `wrangler dev` (2026-12-21): a request
@@ -239,9 +306,12 @@ from Cloudflare's addresses (it runs on the runtime, in
 `tests/worker/home.test.ts`, against a stand-in: whether AWS Cognito
 treats those addresses differently is not known; if it refuses them the
 account reads `signed_out` and MELCloud Classic is still served);
-GitHub's and Claude's own behaviour against the deployed endpoint; two
-concurrent calls renewing one session (KV has no compare-and-swap, the
-last writer wins, and a write that fails is logged).
+GitHub's and Claude's own behaviour against the deployed endpoint;
+calls that land on different isolates at once (their turns are not
+shared, KV has no compare-and-swap, the last writer wins, and a write
+that fails is logged); whether Cloudflare evaluates the module with the
+secrets bound when it validates an upload (`MCP_RESOURCE` is read at
+module scope: if it does not, the first deploy says so).
 
 ## Tests
 
@@ -253,9 +323,12 @@ Two vitest projects (`vitest.config.ts`).
   services at the level of `fetch` (`tests/wire.ts`): a mock of the SDK
   would prove nothing of what the SDK does with these calls. The
   stand-in holds units and a building that are NOT air-to-air, refuses a
-  request whose signal has fired as `fetch` does, and can fail a
-  listing, stay silent, or have its store fail: what the outage suite
-  (`tests/unit/outages.test.ts`) stands on.
+  request whose signal has fired as `fetch` does, ends a silent one on
+  the signal's own reason, and can fail a listing, stay silent, answer
+  late (so that calls overlap), list a second house whose MELCloud Home
+  ids hold underscores, answer a building the SDK refuses, or have its
+  store fail: what the outage suite (`tests/unit/outages.test.ts`)
+  stands on.
 - `worker` runs inside workerd, the runtime the connector is deployed
   on: the OAuth flow end to end (registration, consent, a stand-in for
   GitHub, the token, then the tools), MELCloud Home's sign-in hop by
@@ -275,6 +348,18 @@ findings, one of them high) is where the outage budget, the readiness
 rule, the session binding, `requested`, the listed-zone rule and the
 consent verdict come from. Each was reproduced by a test seen red before
 its fix.
+
+The second one (same day, one reader, on the fixes of the first: eight
+findings, none high) is where the listing required of MELCloud Home,
+the account named when a zone is out of reach, the turns, the `dev`
+environment and the refusal of a consent posted with no form come from,
+with the corrections to what the README promised of pauses and of
+`wrangler.jsonc`. It also named three changes the suite let through
+(any merged house taken for the one asked, a Home id cut at an
+underscore, an unlisted Home read as served): each now turns a test
+red. What it could not break is as much a result: the eleven ways a
+Classic account opens, the budget of one account invisible to the
+other, the session binding, the consent bound to its browser.
 
 ## Tooling boundary (@olivierzal/configs)
 

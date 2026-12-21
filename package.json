@@ -16,7 +16,7 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --env dev",
     "format": "prettier . --check",
     "format:fix": "prettier . --write",
     "generate": "wrangler types --strict-vars false --include-main-module false",

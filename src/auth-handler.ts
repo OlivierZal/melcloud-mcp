@@ -125,11 +125,22 @@ const showConsent = async ({ oauth, request }: Exchange): Promise<Response> => {
   })
 }
 
+// What the consent page posts back. A POST that carries no form (no body,
+// JSON, whatever a scanner sends: the endpoint takes no credential) is a
+// bad request, not a failure of the Worker.
+const readForm = async (request: Request): Promise<FormData | null> => {
+  try {
+    return await request.formData()
+  } catch {
+    return null
+  }
+}
+
 const settleConsent = async (exchange: Exchange): Promise<Response> => {
   const { oauth, request } = exchange
-  const form = await request.formData()
-  const handle = form.get('handle')
-  if (typeof handle !== 'string') {
+  const form = await readForm(request)
+  const handle = form?.get('handle')
+  if (form === null || typeof handle !== 'string') {
     return new Response('Bad request', { status: HTTP_BAD_REQUEST })
   }
   if (form.get('decision') !== 'approve') {

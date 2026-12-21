@@ -10,7 +10,7 @@ import manifest from '../package.json' with { type: 'json' }
 import { type Melcloud, ACCOUNT_STATUSES } from './melcloud/clients.ts'
 import { getErrorMessage } from './melcloud/failures.ts'
 import { readAtaGroup, writeAtaGroup } from './melcloud/group.ts'
-import { listAtaZones } from './melcloud/targets.ts'
+import { ACCOUNT_NAMES, listAtaZones } from './melcloud/targets.ts'
 import {
   FAN_SPEEDS,
   HORIZONTAL_VANES,
@@ -129,6 +129,7 @@ const updateInputSchema = z
   )
 
 const updateOutputSchema = z.object({
+  accounts: accountsSchema,
   requested: z
     .object(updateFields)
     .describe(
@@ -142,8 +143,22 @@ const toResult = (output: ToolOutput): CallToolResult => ({
   structuredContent: output,
 })
 
-const toFailure = (error: unknown): CallToolResult => ({
-  content: [{ text: getErrorMessage(error), type: 'text' }],
+// A failure is a text alone, so it says where each account stands too:
+// what a caller needs to tell a zone that is gone from an account that did
+// not answer.
+const toFailure = (
+  error: unknown,
+  accounts?: Melcloud['accounts'],
+): CallToolResult => ({
+  content: [
+    {
+      text:
+        accounts === undefined
+          ? getErrorMessage(error)
+          : `${getErrorMessage(error)} (${ACCOUNT_NAMES.classic}: ${accounts.classic}, ${ACCOUNT_NAMES.home}: ${accounts.home})`,
+      type: 'text',
+    },
+  ],
   isError: true,
 })
 
@@ -158,7 +173,7 @@ const answer = async (
     melcloud = await open(AbortSignal.timeout(CALL_TIMEOUT_MS))
     return toResult(await run(melcloud))
   } catch (error) {
-    return toFailure(error)
+    return toFailure(error, melcloud?.accounts)
   } finally {
     await melcloud?.close()
   }
@@ -222,7 +237,7 @@ const registerUpdateTool = (server: McpServer, open: OpenMelcloud): void => {
     async ({ zoneId, ...update }) =>
       answer(open, async (melcloud) => {
         await writeAtaGroup(melcloud, zoneId, update)
-        return { requested: update, zoneId }
+        return { accounts: melcloud.accounts, requested: update, zoneId }
       }),
   )
 }

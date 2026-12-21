@@ -33,7 +33,6 @@ interface Account<TClient extends SessionClient, TManager> {
   readonly key: string
   readonly name: string
   readonly create: (seat: ClientSeat) => Promise<TClient>
-  readonly isReady: (client: TClient, hasListed: boolean) => boolean
   readonly toManager: (client: TClient) => TManager
 }
 
@@ -174,40 +173,119 @@ const openInTime = async <TClient>(
   }
 }
 
+// MELCloud throttles sign-ins (four in seventy seconds trip it, by the
+// SDK's own count), and every call opens an account with a client of its
+// own: calls that arrive together would each sign in, and each present a
+// password MELCloud refuses. So the openings of one account take turns in
+// this isolate, and a session is stored as soon as it is opened, for the
+// next in line to resume.
+const turns = new Map<string, Promise<unknown>>()
+
+const untilGivenUp = async (abortSignal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    abortSignal.addEventListener(
+      'abort',
+      () => {
+        resolve()
+      },
+      { once: true },
+    )
+  })
+
+// A turn is waited for no longer than the account may take to open, so
+// an opening the runtime ended before it could step aside holds up one
+// call and no more. Given up before or while it waits, an opening asks
+// MELCloud nothing: a sign-in cut short would arm a pause for one never
+// made.
+const afterTurn = async <T>(
+  previous: Promise<unknown> | undefined,
+  abortSignal: AbortSignal,
+  open: () => Promise<T>,
+): Promise<T> => {
+  if (previous !== undefined) {
+    abortSignal.throwIfAborted()
+    await Promise.race([previous, untilGivenUp(abortSignal)])
+    abortSignal.throwIfAborted()
+  }
+  return open()
+}
+
+const inTurn = async <T>(
+  key: string,
+  abortSignal: AbortSignal,
+  open: () => Promise<T>,
+): Promise<T> => {
+  const turn = Promise.withResolvers<null>()
+  const previous = turns.get(key)
+  turns.set(key, turn.promise)
+  try {
+    return await afterTurn(previous, abortSignal, open)
+  } finally {
+    turn.resolve(null)
+    if (turns.get(key) === turn.promise) {
+      turns.delete(key)
+    }
+  }
+}
+
+// A session that cannot be written back is reported, and signed in again
+// next time: it never fails the call it served.
+const keepSession = async (
+  session: SessionStore,
+  { name }: { readonly name: string },
+  logger: Logger,
+): Promise<void> => {
+  try {
+    await session.flush()
+  } catch (error) {
+    logger.error(`${name} session not stored:`, error)
+  }
+}
+
 // The SDK's `create()` resumes the stored session or signs in from the
 // credentials the store serves, then lists the account's units once. It
 // never throws on a refused sign-in: the client then reads signed out.
+// Signed in is not enough to be served: a context key outlives a listing
+// that failed, and MELCloud Home names who is signed in before the
+// buildings the SDK may not be able to read. Without its units, an
+// account has nothing to serve.
 const openConfigured = async <TClient extends SessionClient, TManager>(
-  { create, isReady, key, name, toManager }: Account<TClient, TManager>,
+  account: Account<TClient, TManager>,
   credentials: Credentials,
   opening: Opening,
 ): Promise<OpenedAccount<TManager>> => {
   const { cipher, logger, store } = opening
-  const session = await SessionStore.load({ cipher, credentials, key, store })
+  const { create, key, toManager } = account
   const listing = { hasAnswered: false }
-  const client = await openInTime(opening, async (abortSignal) =>
-    create({
-      abortSignal,
-      events: {
-        onSyncComplete: async (): Promise<void> => {
-          listing.hasAnswered = true
-          await Promise.resolve()
+  const { client, session } = await openInTime(opening, async (abortSignal) =>
+    inTurn(key, abortSignal, async () => {
+      const stored = await SessionStore.load({
+        cipher,
+        credentials,
+        key,
+        store,
+      })
+      const opened = await create({
+        abortSignal,
+        events: {
+          onSyncComplete: async (): Promise<void> => {
+            listing.hasAnswered = true
+            await Promise.resolve()
+          },
         },
-      },
-      settingManager: session,
+        settingManager: stored,
+      })
+      await keepSession(stored, account, logger)
+      return { client: opened, session: stored }
     }),
   )
-  const isServed = isReady(client, listing.hasAnswered)
+  const isServed = client.isAuthenticated() && listing.hasAnswered
   return {
     manager: isServed ? toManager(client) : null,
     status: isServed ? 'signed_in' : 'signed_out',
     close: async (): Promise<void> => {
       client[Symbol.dispose]()
-      try {
-        await session.flush()
-      } catch (error) {
-        logger.error(`${name} session not stored:`, error)
-      }
+      await keepSession(session, account, logger)
     },
   }
 }
@@ -258,9 +336,6 @@ export const openMelcloud = async (
         key: 'melcloud:classic',
         name: ACCOUNT_NAMES.classic,
         create: async (seat) => ClassicAPI.create({ ...config, ...seat }),
-        // A context key outlives a listing that failed: without its
-        // units, the account has nothing to serve.
-        isReady: (client, hasListed) => client.isAuthenticated() && hasListed,
         toManager: (client) => new ClassicFacadeManager(client),
       },
       opening,
@@ -271,9 +346,6 @@ export const openMelcloud = async (
         key: 'melcloud:home',
         name: ACCOUNT_NAMES.home,
         create: async (seat) => HomeAPI.create({ ...config, ...seat }),
-        // Signed in means listed: the listing is where the identity comes
-        // from, and an account with no home has nothing to list.
-        isReady: (client) => client.isAuthenticated(),
         toManager: (client) => new HomeFacadeManager(client),
       },
       opening,

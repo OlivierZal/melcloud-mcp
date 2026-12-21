@@ -1,6 +1,8 @@
 # The connector's secrets, for `npm run dev` on this machine: copy this
 # file to `.dev.vars`, which is never committed, and fill it in. Deployed,
-# the same names are set with `npx wrangler secret put`.
+# the same names are set with `npx wrangler secret put`. These are the
+# names the `dev` environment of `wrangler.jsonc` declares: a name it does
+# not declare is not handed to the local Worker.
 
 # A random value of your own: `openssl rand -base64 32`.
 SESSION_ENCRYPTION_KEY=

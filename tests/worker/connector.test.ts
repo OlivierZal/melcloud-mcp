@@ -53,6 +53,10 @@ const send = async (
 const toLocation = (response: Response): URL =>
   new URL(response.headers.get('Location') ?? '')
 
+// The two hosts the sign-in talks to, matched whole: a suffix would take
+// `notgithub.com` for GitHub too.
+const GITHUB_HOSTS = new Set(['api.github.com', 'github.com'])
+
 // GitHub, reduced to the two answers the sign-in reads, or out of order.
 const stageGithub = (githubId: number, isDown = false): void => {
   const melcloud = globalThis.fetch
@@ -61,7 +65,7 @@ const stageGithub = (githubId: number, isDown = false): void => {
     async (input: string | Request | URL, init?: RequestInit) => {
       const request = new Request(input, init)
       const { hostname, pathname } = new URL(request.url)
-      if (isDown && hostname.endsWith('github.com')) {
+      if (isDown && GITHUB_HOSTS.has(hostname)) {
         return new Response('<html>Unicorn!</html>', { status: 503 })
       }
       if (
@@ -300,6 +304,7 @@ describe('the connector on its runtime', () => {
     })
 
     expect(structuredContent).toStrictEqual({
+      accounts: { classic: 'signed_in', home: 'not_configured' },
       requested: { power: false },
       zoneId: 'buildings_1',
     })
@@ -322,10 +327,63 @@ describe('the connector on its runtime', () => {
         arguments: { zoneId: 'buildings_99' },
         name: 'get_ata_group_state',
       }),
-    ).resolves.toMatchObject({
-      content: [{ text: expect.stringContaining('buildings_99') as unknown }],
+    ).resolves.toStrictEqual({
+      content: [
+        {
+          text: 'No air-to-air zone "buildings_99": list the zones again (MELCloud Classic: signed_in, MELCloud Home: not_configured)',
+          type: 'text',
+        },
+      ],
       isError: true,
     })
+  })
+
+  it('should say that an account did not answer, not that its zone is gone', async () => {
+    const { accessToken } = await connect()
+    stageWire({ classicListingStatus: 403 })
+
+    await expect(
+      call(accessToken, 'tools/call', {
+        arguments: { power: false, zoneId: 'buildings_1' },
+        name: 'update_ata_group_state',
+      }),
+    ).resolves.toStrictEqual({
+      content: [
+        {
+          text: 'MELCloud Classic is not signed in: zone "buildings_1" cannot be reached now (MELCloud Classic: signed_out, MELCloud Home: not_configured)',
+          type: 'text',
+        },
+      ],
+      isError: true,
+    })
+  })
+
+  // On the runtime, calls that arrive together are requests of their own:
+  // the turn one takes is waited for across them.
+  it('should sign in once to MELCloud for calls made at once', async () => {
+    const { accessToken } = await connect()
+    await env.SESSION_KV.delete('melcloud:classic')
+    const requests = stageWire({ delayMs: 5 })
+
+    const answers = await Promise.all(
+      Array.from({ length: 4 }, async () =>
+        call(accessToken, 'tools/call', {
+          arguments: {},
+          name: 'list_ata_zones',
+        }),
+      ),
+    )
+
+    const served = {
+      structuredContent: {
+        accounts: { classic: 'signed_in', home: 'not_configured' },
+      },
+    }
+
+    expect(answers).toMatchObject([served, served, served, served])
+    expect(
+      requests.filter(({ path }) => path.endsWith('/Login/ClientLogin3')),
+    ).toHaveLength(1)
   })
 
   it('should refuse a cold setpoint named with a mode that can cool, nothing sent', async () => {
@@ -360,6 +418,7 @@ describe('the connector on its runtime', () => {
     })
 
     expect(structuredContent).toStrictEqual({
+      accounts: { classic: 'signed_in', home: 'not_configured' },
       requested: { operationMode: 'heat', setTemperature: 12 },
       zoneId: 'buildings_1',
     })
@@ -414,6 +473,24 @@ describe('the connector on its runtime', () => {
     expect(page.status).toBe(200)
     await expect(page.text()).resolves.toContain('name="handle"')
   })
+
+  it.each([
+    ['no body', {}],
+    [
+      'a body that is no form',
+      { body: '{}', headers: { 'Content-Type': 'application/json' } },
+    ],
+  ])(
+    'should refuse a consent posted with %s, not fail on it',
+    async (_label, init) => {
+      const response = await send({ cookies: new Map() }, '/authorize', {
+        ...init,
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(400)
+    },
+  )
 
   it('should send a refused consent back to the client', async () => {
     const session: Session = { cookies: new Map() }

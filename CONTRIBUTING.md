@@ -36,10 +36,19 @@ npm test                # both suites: Node, and the Workers runtime
 npm run test:coverage   # the Node suite with coverage (must remain at 100%)
 ```
 
-No check reaches MELCloud, GitHub or Cloudflare: the suites run the real
-MELCloud client over a stand-in for the services, and the Worker inside
-the Workers runtime on your machine. A test never signs in to a real
-account.
+No check signs in anywhere or reaches MELCloud or GitHub: the suites run
+the real MELCloud client over a stand-in for the services, and the
+Worker inside the Workers runtime on your machine. One request does
+leave it: generating the types starts that runtime, which asks
+Cloudflare once for the description of a request (`cf.json`).
+
+## Running it locally
+
+`npm run dev` serves the Worker on `http://localhost:8788`, from the
+`dev` environment of `wrangler.jsonc`: copy `.dev.vars.example` to
+`.dev.vars`, which is never committed, and fill it in. It needs a GitHub
+OAuth app of its own, whose callback is
+`http://localhost:8788/callback`.
 
 ## Coverage
 

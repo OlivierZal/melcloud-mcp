@@ -42,4 +42,27 @@
     "redact_query_string": true,
   },
   "dev": { "port": 8788 },
+  // `npm run dev` runs this environment. Once `secrets` is defined,
+  // wrangler hands a local Worker the names it declares and no other: the
+  // MELCloud credentials, which a deployment may leave out, are declared
+  // here, where a missing one is a warning. Nothing of it is deployed, and
+  // the stores are local.
+  "env": {
+    "dev": {
+      "kv_namespaces": [{ "binding": "OAUTH_KV" }, { "binding": "SESSION_KV" }],
+      "secrets": {
+        "required": [
+          "ALLOWED_GITHUB_USER_ID",
+          "GITHUB_CLIENT_ID",
+          "GITHUB_CLIENT_SECRET",
+          "MCP_RESOURCE",
+          "MELCLOUD_HOME_PASSWORD",
+          "MELCLOUD_HOME_USERNAME",
+          "MELCLOUD_PASSWORD",
+          "MELCLOUD_USERNAME",
+          "SESSION_ENCRYPTION_KEY",
+        ],
+      },
+    },
+  },
 }
