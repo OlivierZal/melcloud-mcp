@@ -7,19 +7,21 @@ import {
   type HomeFacadeManager,
   ClassicDeviceType,
   combineAtaGroups,
+  getHomeBuildingId,
+  getHomeDeviceId,
   HomeDeviceType,
   isClassicAtaFacade,
   isHomeAtaFacade,
+  isHomeBuildingValue,
+  isHomeDeviceValue,
+  isMergedBuildingValue,
   NoChangesError,
+  pairSameNameBuildings,
+  toMergedValue,
 } from '@olivierzal/melcloud-api'
 
 import { labelFailure } from './failures.ts'
-import {
-  type ZoneEntry,
-  listZones,
-  pairSameNameBuildings,
-  toMergedZoneId,
-} from './zones.ts'
+import { type ZoneEntry, listZones } from './zones.ts'
 
 /**
  * What a signed-in account gives the connector: the SDK's facade manager
@@ -55,12 +57,6 @@ export const ACCOUNT_NAMES = {
   classic: 'MELCloud Classic',
   home: 'MELCloud Home',
 } as const
-
-const HOME_BUILDING_PREFIX = 'homeBuildings_'
-
-const HOME_DEVICE_PREFIX = 'homeDevices_'
-
-const MERGED_BUILDING_PREFIX = 'mergedBuildings_'
 
 // A merged house's write reaches two accounts, either of which can fail
 // alone: each one's failure names its account, so the message says which
@@ -132,7 +128,7 @@ const resolveMergedBuilding = (
   const pair = pairSameNameBuildings([
     ...classic.getBuildings({ type: ClassicDeviceType.Ata }),
     ...home.getZones({ type: HomeDeviceType.Ata }),
-  ]).find((candidate) => toMergedZoneId(candidate) === zoneId)
+  ]).find((candidate) => toMergedValue(candidate) === zoneId)
   return pair === undefined
     ? null
     : combineAccountGroups(
@@ -144,14 +140,13 @@ const resolveMergedBuilding = (
 const resolveHomeBuilding = (
   { home }: Managers,
   zoneId: string,
-): AtaGroup | null =>
-  home?.getBuilding(zoneId.slice(HOME_BUILDING_PREFIX.length)) ?? null
+): AtaGroup | null => home?.getBuilding(getHomeBuildingId(zoneId)) ?? null
 
 const resolveHomeDevice = (
   { home }: Managers,
   zoneId: string,
 ): AtaGroup | null => {
-  const facade = home?.getById(zoneId.slice(HOME_DEVICE_PREFIX.length)) ?? null
+  const facade = home?.getById(getHomeDeviceId(zoneId)) ?? null
   return facade !== null && isHomeAtaFacade(facade) ? facade : null
 }
 
@@ -191,17 +186,17 @@ const resolveClassicZone = (
 // A Home id may hold underscores, and a merged house joins two ids: each
 // is told by its prefix, never by splitting.
 const PREFIXED_RESOLVERS: readonly (readonly [
-  string,
+  (zoneId: string) => boolean,
   (managers: Managers, zoneId: string) => AtaGroup | null,
 ])[] = [
-  [MERGED_BUILDING_PREFIX, resolveMergedBuilding],
-  [HOME_BUILDING_PREFIX, resolveHomeBuilding],
-  [HOME_DEVICE_PREFIX, resolveHomeDevice],
+  [isMergedBuildingValue, resolveMergedBuilding],
+  [isHomeBuildingValue, resolveHomeBuilding],
+  [isHomeDeviceValue, resolveHomeDevice],
 ]
 
 const resolveGroup = (managers: Managers, zoneId: string): AtaGroup | null => {
   const [, resolve = resolveClassicZone] =
-    PREFIXED_RESOLVERS.find(([prefix]) => zoneId.startsWith(prefix)) ?? []
+    PREFIXED_RESOLVERS.find(([isAddressed]) => isAddressed(zoneId)) ?? []
   return resolve(managers, zoneId)
 }
 
