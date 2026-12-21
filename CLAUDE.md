@@ -335,19 +335,35 @@ Four workflows are stubs over the family's reusables in
 OlivierZal/configs, pinned `@<sha> # vX.Y.Z` at the version of the
 `@olivierzal/configs` npm pin (`check-pins.sh` holds the pair): `ci`,
 `dependency-review`, `pr-title`, `zizmor`, plus the `dependabot` lane.
+
+The repository's settings are the siblings' (2026-12-21, the owner's
+word): squash merges alone, on the pull request's title, the head branch
+deleted on merge, auto-merge allowed for the Dependabot lane; CodeQL's
+default setup; and the `Protect main` ruleset, which nobody bypasses,
+with the siblings' seven required checks (`ci / Check`,
+`ci / Test (Node 22)`, `ci / Test (Node lts/*)`, `ci / Sonar`,
+`dependency-review / Dependency review`, `pr_title / PR title`,
+`zizmor / Zizmor`; `Test (Node latest)` stays out, a new Node release
+being free to break it) and Copilot's review of every pull request.
+
+Two rules go beyond the siblings': `main` can be neither force-pushed
+nor deleted. A library of the family publishes a version nobody can
+rewrite, and an app a store build; this repository publishes nothing,
+and a deployment is `main` itself, cloned and deployed by its owner with
+their MELCloud credentials beside it. Its history is the released
+artifact, so it gets the guarantee a registry gives the others.
+
 What the family carries elsewhere and is NOT wired here yet, each
 waiting on something only the owner can set:
 
 - Sonar: no `sonar-project.properties` and no `SONAR_TOKEN`, which the
-  family's gate reads as a repository that opted out. Wiring it takes
-  the SonarCloud project, the token as a secret, then the properties
-  file, in that order (a properties file without the token fails the
-  gate, by design).
+  family's gate reads as a repository that opted out (`ci / Sonar`
+  passes on that, and is required all the same, so the day Sonar is
+  wired it gates at once). Wiring it takes the SonarCloud project, the
+  token as a secret, then the properties file, in that order (a
+  properties file without the token fails the gate, by design).
 - The three Claude workflows (`claude`, `claude-code-review`,
   `claude-issue-triage`): they need `CLAUDE_CODE_OAUTH_TOKEN`.
-- Dependabot's read of the `@olivierzal` packages: the
+- Dependabot's read of the `@olivierzal` packages takes the
   `MY_GITHUB_PERSONAL_TOKEN` Dependabot secret `.github/dependabot.yml`
-  names. Until it is set, its npm updates cannot resolve the tree.
-- The ruleset and the merge settings of the siblings (required checks,
-  squash on the pull request's title, auto-merge for the Dependabot
-  lane).
+  names. Without it, its npm updates cannot resolve the tree.
