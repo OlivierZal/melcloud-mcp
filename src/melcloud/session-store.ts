@@ -206,6 +206,10 @@ export class SessionStore implements SettingManager {
 
   readonly #credentials: Credentials
 
+  // Whether MELCloud took a sign-in of this store's step: the SDK writes
+  // back the credentials of a sign-in it accepted, and nothing else does.
+  #hasSignedIn = false
+
   readonly #key: string
 
   // How many writes of the entry this isolate had made when this store
@@ -293,14 +297,17 @@ export class SessionStore implements SettingManager {
   }
 
   /**
-   * Writes a setting of the session; a credential is dropped.
+   * Writes a setting of the session; a credential is dropped, and read
+   * as the sign-in MELCloud took that the SDK writes it back for.
    * @param key - The setting's name.
    * @param value - Its new value.
    */
   public readonly set = (key: string, value: string): void => {
-    if (!CREDENTIAL_KEYS.has(key)) {
-      this.#values.set(key, value)
+    if (CREDENTIAL_KEYS.has(key)) {
+      this.#hasSignedIn ||= this.#canSignIn
+      return
     }
+    this.#values.set(key, value)
   }
 
   /**
@@ -343,17 +350,18 @@ export class SessionStore implements SettingManager {
   }
 
   /**
-   * Holds the account's next sign-in back when the sign-in step changed
-   * the session and the account is still not served: a sign-in MELCloud
-   * took, then a listing it would not answer. Signing in again changes
-   * nothing, and MELCloud throttles sign-ins. The SDK pauses that way
-   * itself after a sign-in that failed: a pause that is running, its own
-   * included, is left as it is.
+   * Holds the account's next sign-in back when the sign-in step signed
+   * in and the account is still not served: a sign-in MELCloud took,
+   * then a listing it would not answer. Signing in again changes nothing,
+   * and MELCloud throttles sign-ins. A step that changed the session
+   * without a sign-in (a token renewed, the SDK's pause on renewals)
+   * spent none, and leaves none. The SDK pauses that way itself after a
+   * sign-in that failed: a pause that is running, its own included, is
+   * left as it is.
    */
   public holdSignIns(): void {
     if (
-      !this.#canSignIn ||
-      this.#serialize() === this.#stored ||
+      !this.#hasSignedIn ||
       Number(this.#values.get(SIGN_IN_PAUSE_KEY)) > Date.now()
     ) {
       return

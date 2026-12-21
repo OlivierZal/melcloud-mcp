@@ -277,8 +277,9 @@ const letGo = async (
 // One client over the stored session. The SDK's `create()` resumes that
 // session, or signs in when it is handed the credentials, then lists the
 // account's units once. It never throws on a refused sign-in: the client
-// then reads signed out. Signed in is not enough to be served: a context
-// key outlives a listing that failed, and MELCloud Home names who is
+// then reads signed out. Signed in is not enough to be served: a session
+// stands until MELCloud refuses it, a context key as MELCloud Home's
+// tokens, whatever its listing answered, and MELCloud Home names who is
 // signed in before the buildings the SDK may not be able to read. Without
 // its units, an account has nothing to serve.
 //
@@ -376,10 +377,13 @@ const signIn = async <TClient extends SessionClient, TManager>(
 // handed no credentials, so it reads the stored session, renews its
 // tokens, and can do no more. Calls that hold a session open that way side
 // by side, with a listing each and no sign-in, however long MELCloud takes
-// to answer. Only a call the resume did not serve signs in, in its turn,
-// and only with time left: a resume that used up the budget is where the
-// opening ends. A call that arrives while another signs in waits for it
-// first, and resumes what it stored.
+// to answer, and whatever another call's sign-in step is doing meanwhile:
+// over a stored session nobody refused, that step lists the account again
+// and signs in to nothing, and a call that waited for it first was held up
+// for as long as MELCloud took. Only a call the resume did not serve goes
+// on, in its turn, and only with time left: a resume that used up the
+// budget is where the opening ends. It then waits for a sign-in in flight
+// and resumes what that one stored, or signs in itself.
 const openConfigured = async <TClient extends SessionClient, TManager>(
   account: Account<TClient, TManager>,
   credentials: Credentials,
@@ -387,14 +391,8 @@ const openConfigured = async <TClient extends SessionClient, TManager>(
 ): Promise<OpenedAccount<TManager>> =>
   openInTime(opening, async (budget) => {
     const attempt = { account, budget, credentials, opening }
-    const inFlight = getSignIn(account.key)
-    if (inFlight !== undefined) {
-      await waitFor(inFlight, budget)
-    }
     const resumed = await openOnce(attempt, false)
-    return inFlight !== undefined ||
-      resumed.status === 'signed_in' ||
-      budget.signal.aborted
+    return resumed.status === 'signed_in' || budget.signal.aborted
       ? resumed
       : signIn(attempt)
   })

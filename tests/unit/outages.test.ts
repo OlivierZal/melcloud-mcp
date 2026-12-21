@@ -1,6 +1,7 @@
 import type { Logger } from '@olivierzal/melcloud-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { KeyValueStore } from '../../src/melcloud/session-store.ts'
 import {
   type Melcloud,
   type MelcloudOptions,
@@ -86,8 +87,8 @@ const openThenClose = async (
   return melcloud.accounts
 }
 
-const seedNothing = async (): Promise<void> => {
-  await Promise.resolve()
+const seedClassicKey = async (store: KeyValueStore): Promise<void> => {
+  await seedClassicSession(store, 'a-key-it-keeps')
 }
 
 // MELCloud Classic with answers of the test's choosing ahead of the
@@ -560,6 +561,87 @@ describe('an account that could not sign in', () => {
     expect(accounts.home).toBe('signed_in')
   })
 
+  // A call can end while MELCloud Home's token endpoint has not answered
+  // the renewal a 401 led to: its time ran out, or its client left. A
+  // request given up says nothing of the grant, so the session the call
+  // resumed stays as it was stored. Until melcloud-api 63.0.0 the SDK
+  // cleared it there, and the call then deleted what the store held: the
+  // next call had a whole sign-in to make, over tokens nobody had
+  // refused. The call ends here on the renewal itself, never on a clock.
+  // A token endpoint that asks to be left alone is asked nothing more by
+  // the next call while its pause runs: the SDK stores that pause with the
+  // session, and the store carries it from one call to the next. Until
+  // melcloud-api 63.0.0 the grant kept was renewed ahead of every request
+  // and again on its 401, four token requests at the next call (fifth
+  // review, reproduced). The sign-in MELCloud throttled leaves its own
+  // pause, two hours.
+  it('should ask a token endpoint that asked to be left alone nothing more at the next call', async () => {
+    stageWire()
+    const asked: string[] = []
+    interceptWire(async (request) => {
+      const { hostname, pathname } = new URL(request.url)
+      if (hostname === 'auth.melcloudhome.com') {
+        asked.push(pathname)
+        await Promise.resolve()
+        return new Response('Too Many Requests', {
+          headers: { 'Retry-After': '3600' },
+          status: 429,
+        })
+      }
+      return new Response('Unauthorized', { status: 401 })
+    })
+    const { store } = createMemoryStore()
+    await seedHomeTokens(store, ENDED_TOKENS)
+    const options = toTestOptions(store, { classic: null })
+    const first = await openThenClose(options)
+    const atFirstCall = asked.length
+
+    const second = await openThenClose(options)
+
+    expect({
+      atSecondCall: asked.slice(atFirstCall),
+      first: first.home,
+      pause: await readStoredPause(store, 'home'),
+      second: second.home,
+    }).toStrictEqual({
+      atSecondCall: [],
+      first: 'signed_out',
+      pause: 120,
+      second: 'signed_out',
+    })
+  })
+
+  it('should leave the stored session as it is when the call ends during a renewal', async () => {
+    stageWire()
+    const call = new AbortController()
+    let renewals = 0
+    interceptWire(async (request, pass) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === '/context') {
+        return new Response('Unauthorized', { status: 401 })
+      }
+      if (pathname !== HOME_TOKEN) {
+        return pass()
+      }
+      renewals += 1
+      call.abort()
+      return untilAborted(request.signal)
+    })
+    const { entries, store } = createMemoryStore()
+    await seedHomeTokens(store, ENDED_TOKENS)
+    const stored = [...entries]
+
+    const melcloud = await openMelcloud(
+      toTestOptions(store, { classic: null }),
+      call.signal,
+    )
+    await melcloud.close()
+
+    expect(melcloud.accounts.home).toBe('signed_out')
+    expect(renewals).toBe(1)
+    expect([...entries]).toStrictEqual(stored)
+  })
+
   // Served is "signed in and listed", and the budget has its say too.
   // After the sign-in a refused key leads to, the SDK lists the account,
   // then asks again the listing that was refused: a budget that runs out
@@ -596,17 +678,15 @@ describe('a sign-in that does not serve the account', () => {
   it.each([
     {
       account: 'home',
-      name: 'MELCloud Home, its listing answered 403 over a stored session',
+      name: 'MELCloud Home, its listing answered 403',
       overrides: { classic: null },
-      seed: seedHomeSession,
       signIn: HOME_SIGN_IN,
       wire: { homeContextStatus: 403 },
     },
     {
       account: 'home',
-      name: 'MELCloud Home, its listing answered 429 and nothing stored',
+      name: 'MELCloud Home, its listing answered 429',
       overrides: { classic: null },
-      seed: seedNothing,
       signIn: HOME_SIGN_IN,
       wire: { homeContextStatus: 429 },
     },
@@ -614,16 +694,14 @@ describe('a sign-in that does not serve the account', () => {
       account: 'classic',
       name: 'MELCloud Classic, its listing answered 401 whatever the key',
       overrides: { home: null },
-      seed: seedNothing,
       signIn: CLASSIC_SIGN_IN,
       wire: { classicListingStatus: 401 },
     },
   ] as const)(
     'should sign in once to $name, not at every call',
-    async ({ account, overrides, seed, signIn, wire }) => {
+    async ({ account, overrides, signIn, wire }) => {
       const requests = stageWire(wire)
       const { store } = createMemoryStore()
-      await seed(store)
       const options = toTestOptions(store, overrides)
 
       const first = await openThenClose(options)
@@ -645,7 +723,6 @@ describe('a sign-in that does not serve the account', () => {
   it('should serve the account as soon as MELCloud lists it again, the pause still running', async () => {
     stageWire({ homeContextStatus: 403 })
     const { store } = createMemoryStore()
-    await seedHomeSession(store)
     const options = toTestOptions(store, { classic: null })
     await openThenClose(options)
     const requests = stageWire()
@@ -672,19 +749,113 @@ describe('a sign-in that does not serve the account', () => {
   })
 
   // The pause answers a sign-in that was spent. A sign-in step that signed
-  // in to nothing leaves none: MELCloud Classic keeps its key over a
-  // listing answered with no word on the session, and the SDK asks for no
-  // other.
-  it('should hold nothing back when the sign-in step signed in to nothing', async () => {
-    const requests = stageWire({ classicListingStatus: 403 })
+  // in to nothing leaves none: a session nobody refused stands over a
+  // listing answered with no word on it, the key of MELCloud Classic as
+  // the tokens of MELCloud Home, and the SDK asks for no other. So a call
+  // costs such an account its listing twice, once for each step of the
+  // opening, and no sign-in, at the third call as at the first. (A
+  // status the SDK retries, a 500 or a 503, never gets that far: the
+  // first step's three listings use up the account's time.)
+  it.each([
+    {
+      account: 'classic',
+      listing: CLASSIC_LISTING,
+      name: 'MELCloud Classic, its listing answered 403',
+      overrides: { home: null },
+      seed: seedClassicKey,
+      wire: { classicListingStatus: 403 },
+    },
+    {
+      account: 'classic',
+      listing: CLASSIC_LISTING,
+      name: 'MELCloud Classic, its listing answered 429',
+      overrides: { home: null },
+      seed: seedClassicKey,
+      wire: { classicListingStatus: 429 },
+    },
+    {
+      account: 'home',
+      listing: '/context',
+      name: 'MELCloud Home, its listing answered 403',
+      overrides: { classic: null },
+      seed: seedHomeSession,
+      wire: { homeContextStatus: 403 },
+    },
+    {
+      account: 'home',
+      listing: '/context',
+      name: 'MELCloud Home, its listing answered 429',
+      overrides: { classic: null },
+      seed: seedHomeSession,
+      wire: { homeContextStatus: 429 },
+    },
+  ] as const)(
+    'should sign in to nothing, and hold nothing back, over a stored session of $name',
+    async ({ account, listing, overrides, seed, wire }) => {
+      const requests = stageWire(wire)
+      const { store } = createMemoryStore()
+      await seed(store)
+      const options = toTestOptions(store, overrides)
+
+      const first = await openThenClose(options)
+      await openThenClose(options)
+      const third = await openThenClose(options)
+
+      expect([first[account], third[account]]).toStrictEqual([
+        'signed_out',
+        'signed_out',
+      ])
+      expect(toPaths(requests)).toStrictEqual(
+        Array.from({ length: 6 }, () => listing),
+      )
+      await expect(readStoredPause(store, account)).resolves.toBeNull()
+    },
+  )
+
+  // A call that holds a good session opens side by side with the others,
+  // even while another call's sign-in step lists the account again over
+  // that session, signing in to nothing (a stored session nobody refused
+  // stands since melcloud-api 63.0.0): waiting for that step first held
+  // it up for as long as MELCloud took to answer it (fifth review,
+  // reproduced).
+  it('should not hold up a call that holds a good session behind a step that signs in to nothing', async () => {
+    const requests = stageWire()
+    const seen = { listings: 0 }
+    interceptWire(async (request, pass) => {
+      const { pathname } = new URL(request.url)
+      if (pathname !== '/context') {
+        return pass()
+      }
+      seen.listings += 1
+      if (seen.listings === 1) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      if (seen.listings === 2) {
+        await wait(400)
+      }
+      return pass()
+    })
     const { store } = createMemoryStore()
-    await seedClassicSession(store, 'a-key-it-keeps')
+    await seedHomeSession(store)
+    const first = openMelcloud(
+      toTestOptions(store, { classic: null }),
+      AbortSignal.timeout(5000),
+    )
+    await vi.waitUntil(() => seen.listings === 2, { interval: 2 })
 
-    const accounts = await openThenClose(toTestOptions(store, { home: null }))
+    const second = await openMelcloud(
+      toTestOptions(store, { classic: null, openTimeoutMs: 150 }),
+      AbortSignal.timeout(5000),
+    )
+    const opened = await first
 
-    expect(accounts.classic).toBe('signed_out')
-    expect(toPaths(requests)).toStrictEqual([CLASSIC_LISTING, CLASSIC_LISTING])
-    await expect(readStoredPause(store, 'classic')).resolves.toBeNull()
+    expect({
+      first: opened.accounts.home,
+      second: second.accounts.home,
+      signIns: requests.filter(({ path }) => path === HOME_SIGN_IN).length,
+    }).toStrictEqual({ first: 'signed_in', second: 'signed_in', signIns: 0 })
+
+    await Promise.all([opened.close(), second.close()])
   })
 
   // The credentials are the sign-in step's alone. A client that signed in
@@ -865,8 +1036,9 @@ describe('calls made at once', () => {
   })
 
   // A call that runs out of time while another one signs in has asked
-  // MELCloud nothing: the account is not served this time, and no pause is
-  // left behind for a sign-in that was never made. Its giving up lets
+  // MELCloud nothing: it read the store once, to resume, found nothing to
+  // resume, and waited. The account is not served this time, and no pause
+  // is left behind for a sign-in that was never made. Its giving up lets
   // nobody in: a call made after it still waits for the sign-in in flight,
   // and resumes the session it leaves.
   it('should give up an account another call is signing in to, nothing asked', async () => {
@@ -892,8 +1064,8 @@ describe('calls made at once', () => {
     )
 
     expect(second.accounts.classic).toBe('signed_out')
-    // Nor has it asked the store anything, once it gave up its wait.
-    expect(readsOfSecond).toBe(0)
+    // Its resume's one read, and nothing once it gave up its wait.
+    expect(readsOfSecond).toBe(1)
     expect(toPaths(requests)).toStrictEqual([CLASSIC_SIGN_IN])
     expect(logger.error).toHaveBeenCalledWith(
       'MELCloud Classic could not be opened:',

@@ -195,6 +195,43 @@ describe('the session store', () => {
   })
 })
 
+// The pause answers a sign-in MELCloud took and that still does not
+// serve the account. A sign-in the SDK made is one it writes the
+// accepted credentials back for; a step that only renewed a token, or
+// that stored the SDK's pause on renewals, changed the session and made
+// no sign-in (fifth review, reproduced).
+describe('the pause after a sign-in step that does not serve', () => {
+  it.each([
+    { change: 'a token renewed', key: 'accessToken', value: 'renewed' },
+    {
+      change: 'a pause on renewals',
+      key: 'renewalBackoffUntil',
+      value: String(Date.now() + 60_000),
+    },
+  ])(
+    'should hold nothing back over $change, no sign-in made',
+    async ({ key, value }) => {
+      const { session } = await load()
+      session.set(key, value)
+
+      session.holdSignIns()
+
+      expect(session.get('loginBackoffUntil')).toBeUndefined()
+    },
+  )
+
+  it('should hold the next sign-in back after one MELCloud took', async () => {
+    const { session } = await load()
+    session.set('accessToken', 'signed-in')
+    session.set('username', CREDENTIALS.username)
+    session.set('password', CREDENTIALS.password)
+
+    session.holdSignIns()
+
+    expect(Number(session.get('loginBackoffUntil'))).toBeGreaterThan(Date.now())
+  })
+})
+
 describe('a session two calls hold at once', () => {
   // A key-value store has no compare-and-swap. A call that only resumed
   // holds the session as it read it: written back after another call
