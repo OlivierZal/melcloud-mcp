@@ -25,7 +25,12 @@ outside through one connector, so MELCloud is reached through this one.
   proposes would leave it stale, and a commit added to a Dependabot
   branch is what the family's Sonar gate refuses. `prepare` writes it at
   a local install; the CI installs without scripts, so `typecheck`
-  writes it itself.
+  writes it itself, and so does `npm test` (`pretest`). The second one
+  is for Sonar, whose scan runs in the test job: without the file it
+  read the Worker's shell with Node's types, where `Request.formData()`
+  is deprecated (undici's advice to servers) and half the shell does not
+  resolve. That was the one issue of the first analysis of `main`
+  (2026-12-21), and no fault of the code.
 - `npm run typecheck` chains three things: `generate`, the main program
   through the native TypeScript 7 compiler by its explicit path (never
   shorten it, the family's reason holds here too), and

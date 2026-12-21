@@ -23,6 +23,7 @@
     "lint": "node --max-old-space-size=8192 ./node_modules/eslint/bin/eslint.js .",
     "lint:fix": "npm run lint -- --fix",
     "prepare": "npm run generate",
+    "pretest": "npm run generate",
     "test": "vitest run",
     "test:coverage": "vitest run --project unit --coverage",
     "typecheck": "npm run generate && node ./node_modules/@typescript/native/bin/tsc --noEmit && node ./node_modules/@typescript/native/bin/tsc -p tsconfig.declarations.json"
