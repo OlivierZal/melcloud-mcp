@@ -350,7 +350,7 @@ describe('the connector on its runtime', () => {
     ).resolves.toStrictEqual({
       content: [
         {
-          text: 'MELCloud Classic is not signed in: zone "buildings_1" cannot be reached now (MELCloud Classic: signed_out, MELCloud Home: not_configured)',
+          text: 'MELCloud Classic is not signed in, so zone "buildings_1" is out of reach for now. The zone is not gone: it comes back with its account (MELCloud Classic: signed_out, MELCloud Home: not_configured)',
           type: 'text',
         },
       ],
