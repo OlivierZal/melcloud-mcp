@@ -306,6 +306,41 @@ describe('the connector on its runtime', () => {
     ])
   })
 
+  // A client checks an answer against the tools it listed before the last
+  // deployment, and the schema it holds may be closed on its fields: what
+  // it does not ask for must not reach it. Claude Code refused every read
+  // the day `units` was answered to all.
+  it('should answer the units of a zone to who asks for them alone', async () => {
+    const { accessToken } = await connect()
+    const read = async (asked: Record<string, unknown>): Promise<unknown> => {
+      const { structuredContent } = await call(accessToken, 'tools/call', {
+        arguments: { ...asked, zoneId: 'buildings_1' },
+        name: 'get_ata_group_state',
+      })
+      return structuredContent
+    }
+
+    await expect(read({})).resolves.toStrictEqual({
+      accounts: { classic: 'signed_in', home: 'not_configured' },
+      memberModes: ['heat'],
+      state: {
+        fanSpeed: 'moderate',
+        operationMode: null,
+        power: null,
+        setTemperature: 24,
+        vaneHorizontal: 'auto',
+        vaneVertical: 'auto',
+      },
+      zoneId: 'buildings_1',
+    })
+    await expect(read({ includeUnits: true })).resolves.toMatchObject({
+      units: [
+        { name: 'Salon', reachable: true, roomTemperature: 22 },
+        { name: 'Bureau', reachable: true, roomTemperature: 19.5 },
+      ],
+    })
+  })
+
   // A client may check an answer against the tools it listed before the
   // last deployment: a schema closed on its fields would then refuse one
   // that gained a field, and the widgets behind that client with it.

@@ -408,8 +408,13 @@ setting, as in the Homey app. No listing was seen without it.
 tools it listed before the last deployment, as the protocol recommends,
 and a schema closed on its fields then refuses one that gained a field.
 The three answers, and each unit, say that more fields may come
-(`z.looseObject`). The first field added, `units`, was added over closed
-schemas: whether Claude's client checks is not known.
+(`z.looseObject`). That helps the clients that listed the tools since. The
+first field added, `units`, went out to every reader over closed schemas,
+and Claude Code refused every read within minutes of the deployment
+(2026-12-22: "Structured content does not match the tool's output schema:
+data must NOT have additional properties"). So a field added to an answer
+is ASKED FOR, like `includeZones` before it: `includeUnits`. Who does not
+ask gets the answer of before, key for key, which the suite holds.
 
 **A write is the SDK's group write, and nothing around it.** The
 owner's rule for MELCloud Classic (2026-11-23) holds here: one POST, its
