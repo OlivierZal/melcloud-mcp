@@ -1,7 +1,12 @@
-import { getZoneId, NoChangesError } from '@olivierzal/melcloud-api'
+import { NoChangesError } from '@olivierzal/melcloud-api'
 
 import { toWriteFailure } from './failures.ts'
-import { type AtaUnitFacade, type Managers, resolveAtaZone } from './targets.ts'
+import {
+  type AtaUnitFacade,
+  type Managers,
+  getUnitZoneId,
+  resolveAtaZone,
+} from './targets.ts'
 import {
   type AtaGroupUpdate,
   type AtaGroupValues,
@@ -88,17 +93,15 @@ const toTemperature = (value: number | null): number | null =>
 // one that has been silent for about a day, the date being in the listing.
 const toAccountReading = (
   facade: AtaUnitFacade,
-): Pick<AtaUnitReading, 'reachable' | 'roomTemperature' | 'zoneId'> =>
+): Pick<AtaUnitReading, 'reachable' | 'roomTemperature'> =>
   'isConnected' in facade
     ? {
         reachable: facade.isConnected,
         roomTemperature: toTemperature(facade.roomTemperature),
-        zoneId: getZoneId(facade.id, 'homeDevices'),
       }
     : {
         reachable: facade.isAvailable,
         roomTemperature: toTemperature(facade.data.RoomTemperature),
-        zoneId: getZoneId(facade.id, 'devices'),
       }
 
 const toUnitReading = (facade: AtaUnitFacade): AtaUnitReading => {
@@ -110,6 +113,7 @@ const toUnitReading = (facade: AtaUnitFacade): AtaUnitReading => {
     name: facade.name,
     operationMode,
     power: facade.getMemberOperationModes({ poweredOnly: true }).length > 0,
+    zoneId: getUnitZoneId(facade),
   }
 }
 

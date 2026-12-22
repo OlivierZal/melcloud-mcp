@@ -97,7 +97,7 @@ const unitsSchema = z
       zoneId: z.string().describe('The unit alone, as a zone'),
     }),
   )
-  .describe('Each unit of the zone')
+  .describe('Each unit of the zone, in the order of the zone list')
 
 const updateFields = {
   fanSpeed: z.enum(FAN_SPEEDS).optional(),

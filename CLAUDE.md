@@ -394,6 +394,22 @@ took them from the lines under the zone in the zone list, which leaves out
 a unit whose area MELCloud does not list (review, reproduced on a made-up
 listing).
 
+They come in the order the zone list gives them (the owner's question,
+2026-12-22: a widget draws one mark per unit beside the picker its zone was
+taken from, and the two did not follow one order). The SDK holds a zone's
+units in its registry's order, MELCloud's own, and a merged house was read
+one account after the other, where the zone list has the order a picker
+shows, the units of both accounts by name under such a house: the stand-in
+answered Salon, Bureau, Chambre where its list reads Bureau, Chambre,
+Salon. No second order is written: `resolveAtaZone` has just made the list
+to know the id is one, and ranks the units by their line in it, so the
+units follow whatever the SDK's list becomes. The list gives the order and
+nothing else: a unit it has no line for is answered all the same, after the
+others, in the SDK's order. The tool says so where it describes `units`,
+and five faults slipped into the ranking each turned a test red.
+`memberModes` is left as the SDK folds it: it names no unit, so there is no
+line to rank it by.
+
 Each unit is answered to who asks for it (`includeUnits`, then `units` in
 the answer): its room temperature, which no group holds, its mode,
 whether it is on, and whether it talks to MELCloud (`reachable`). On
