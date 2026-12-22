@@ -296,8 +296,9 @@ explanation since (2026-12-22), and it is the stand-in's, not the
 opening's: Node holds a `Request` weakly behind its signal, so one
 collected while its answer was awaited never heard that it was given up,
 and the call under test waited for ever. With the collector forced every
-5 ms, nine tests of the outage suite failed; the stand-in now holds each
-request until its answer, and none does. The fix was not tried again.
+5 ms, nine tests of the outage suite failed; the stand-in now listens to
+the signal it is given, as `fetch` does, and none does. The fix was not
+tried again.
 
 The fourth review found three ways around that design, each reproduced. A
 call whose budget ran out while it resumed still went to wait for whoever

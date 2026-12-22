@@ -75,7 +75,7 @@ export class MelcloudReadError extends Error {
    * @param options - What the error carries beyond its message.
    */
   public constructor(kind: string, options?: ErrorOptions) {
-    super(`MELCloud did not answer the read (${kind})`, options)
+    super(`A unit of the zone could not be read (${kind})`, options)
   }
 }
 

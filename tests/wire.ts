@@ -585,33 +585,19 @@ const untilAnswered = async (
   signal.throwIfAborted()
 }
 
-// Node holds a Request weakly behind its signal: one collected while its
-// answer is awaited never hears that it was given up, and the call under
-// test then waits for ever. The connector is not concerned: `fetch` holds
-// the signal it is given.
-const awaitedRequests = new Set<Request>()
-
-// `fetch`, answered by a test: each request is held until its answer.
-const answerHeld =
-  (
-    answer: (
-      request: Request,
-      input: string | Request | URL,
-      init?: RequestInit,
-    ) => Promise<Response>,
-  ) =>
-  async (
-    input: string | Request | URL,
-    init?: RequestInit,
-  ): Promise<Response> => {
-    const request = new Request(input, init)
-    awaitedRequests.add(request)
-    try {
-      return await answer(request, input, init)
-    } finally {
-      awaitedRequests.delete(request)
-    }
-  }
+// The request a call of `fetch` makes, its signal being the one the call
+// was given, which is what `fetch` listens to. The signal a Request makes
+// of its own follows that one through a weak reference: with nothing else
+// holding the request, Node collected both while the answer was awaited,
+// the request never heard that it was given up, and the call under test
+// waited for ever.
+const toRequest = (
+  input: string | Request | URL,
+  init?: RequestInit,
+): Request =>
+  Object.defineProperty(new Request(input, init), 'signal', {
+    value: init?.signal ?? new AbortController().signal,
+  })
 
 /**
  * Replaces `fetch` with the MELCloud stand-in for the test that runs.
@@ -623,7 +609,8 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
   const requests: WireRequest[] = []
   vi.stubGlobal(
     'fetch',
-    answerHeld(async (request) => {
+    async (input: string | Request | URL, init?: RequestInit) => {
+      const request = toRequest(input, init)
       const url = new URL(request.url)
       const { origin, pathname } = url
       // As `fetch` does: a request whose signal has fired is not sent.
@@ -656,7 +643,7 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
         return answerHomeSignIn(url, request.method, options)
       }
       throw new TypeError(`Unexpected request to ${origin}`)
-    }),
+    },
   )
   return requests
 }
@@ -675,9 +662,8 @@ export const interceptWire = (
   const staged = globalThis.fetch
   vi.stubGlobal(
     'fetch',
-    answerHeld(async (request, input, init) =>
-      answer(request, async () => staged(input, init)),
-    ),
+    async (input: string | Request | URL, init?: RequestInit) =>
+      answer(toRequest(input, init), async () => staged(input, init)),
   )
 }
 
