@@ -24,6 +24,34 @@ import {
 
 const HOUSE = 'mergedBuildings_1_building-1'
 
+// The three air-to-air units of the stand-in, as a read tells them.
+const BUREAU = {
+  name: 'Bureau',
+  operationMode: 'cool',
+  power: false,
+  reachable: true,
+  roomTemperature: 19.5,
+  zoneId: 'devices_12',
+}
+
+const CHAMBRE = {
+  name: 'Chambre',
+  operationMode: 'heat',
+  power: true,
+  reachable: true,
+  roomTemperature: 20,
+  zoneId: 'homeDevices_unit-1',
+}
+
+const SALON = {
+  name: 'Salon',
+  operationMode: 'heat',
+  power: true,
+  reachable: true,
+  roomTemperature: 22,
+  zoneId: 'devices_11',
+}
+
 const WRITE_PATHS = new Set([
   '/Mitsubishi.Wifi.Client/Group/SetAta',
   '/monitor/ataunit/unit-1',
@@ -139,7 +167,33 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
+      units: [BUREAU, SALON],
       zoneId: 'buildings_1',
+    })
+  })
+
+  // MELCloud Classic answers its own route for a group with a failure on
+  // some buildings, whose units it lists well: a read asks it nothing
+  // beyond the listing the call opened with.
+  it('should read a zone off the listing alone', async () => {
+    const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
+    const sentBefore = requests.length
+
+    await readAtaGroup(melcloud, 'buildings_1')
+    await readAtaGroup(melcloud, 'homeBuildings_building-1')
+
+    expect(requests.slice(sentBefore)).toStrictEqual([])
+  })
+
+  it('should say which unit no longer talks to MELCloud, with the last it was known to hold', async () => {
+    const { melcloud } = await stage({ hasSilentUnit: true })
+
+    await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
+      units: [{ ...BUREAU, reachable: false }, CHAMBRE, SALON],
+    })
+    await expect(readAtaGroup(melcloud, 'devices_12')).resolves.toMatchObject({
+      state: { operationMode: 'cool', power: false, setTemperature: 24 },
+      units: [{ ...BUREAU, reachable: false }],
     })
   })
 
@@ -171,6 +225,7 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
+      units: [BUREAU, CHAMBRE, SALON],
       zoneId: HOUSE,
     })
   })

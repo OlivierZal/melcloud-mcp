@@ -1,8 +1,10 @@
 import {
   type AtaGroup,
   type ClassicBuildingZone,
+  type ClassicDeviceAtaFacade,
   type ClassicFacadeManager,
   type HomeBuildingZone,
+  type HomeDeviceAtaFacade,
   type HomeDeviceZone,
   type HomeFacadeManager,
   ClassicDeviceType,
@@ -35,6 +37,18 @@ export const ACCOUNT_STATUSES = [
   'signed_out',
 ] as const
 
+// An air-to-air unit, on either account.
+type AtaUnitFacade = ClassicDeviceAtaFacade | HomeDeviceAtaFacade
+
+/**
+ * What a zone id stands for: the group a write goes to whole, and the
+ * units it is made of, whose listed values are what a read answers.
+ */
+interface AtaZone {
+  readonly group: AtaGroup
+  readonly units: readonly ZoneUnit[]
+}
+
 /**
  * Where an account stands for this request.
  */
@@ -56,6 +70,15 @@ export interface Managers {
   }
   readonly classic: ClassicFacadeManager | null
   readonly home: HomeFacadeManager | null
+}
+
+/**
+ * One air-to-air unit of a zone, called what the zone list calls it.
+ */
+export interface ZoneUnit {
+  readonly facade: AtaUnitFacade
+  readonly id: string
+  readonly name: string
 }
 
 /**
@@ -201,12 +224,20 @@ const resolveHomeBuilding = (
 const resolveHomeDevice = (
   managers: Managers,
   zoneId: string,
-): AtaGroup | null => {
+): HomeDeviceAtaFacade | null => {
   const facade =
     toServing(managers.home, managers, { account: 'home', zoneId })?.getById(
       getHomeDeviceId(zoneId),
     ) ?? null
   return facade !== null && isHomeAtaFacade(facade) ? facade : null
+}
+
+const resolveClassicUnit = (
+  classic: ClassicFacadeManager,
+  id: number,
+): ClassicDeviceAtaFacade | null => {
+  const facade = classic.getById('devices', id)
+  return facade !== null && isClassicAtaFacade(facade) ? facade : null
 }
 
 // The SDK's lookup takes the kind of a Classic zone as a literal, hence
@@ -220,13 +251,7 @@ const CLASSIC_RESOLVERS: ReadonlyMap<
     'buildings',
     (classic, id): AtaGroup | null => classic.getById('buildings', id),
   ],
-  [
-    'devices',
-    (classic, id): AtaGroup | null => {
-      const facade = classic.getById('devices', id)
-      return facade !== null && isClassicAtaFacade(facade) ? facade : null
-    },
-  ],
+  ['devices', resolveClassicUnit],
   ['floors', (classic, id): AtaGroup | null => classic.getById('floors', id)],
 ])
 
@@ -273,29 +298,66 @@ const resolveGroup = (managers: Managers, zoneId: string): AtaGroup | null => {
   return resolve(managers, zoneId)
 }
 
+const CLASSIC_UNIT_PREFIX = 'devices_'
+
+const findClassicUnit = (
+  { classic }: Managers,
+  id: string,
+): ClassicDeviceAtaFacade | null =>
+  classic === null || !id.startsWith(CLASSIC_UNIT_PREFIX)
+    ? null
+    : resolveClassicUnit(classic, Number(id.slice(CLASSIC_UNIT_PREFIX.length)))
+
+// The unit a line of the zone list stands for, or `null` for a line that
+// holds several.
+const resolveUnit = (
+  managers: Managers,
+  { id, name }: ZoneEntry,
+): ZoneUnit | null => {
+  const facade = isHomeDeviceValue(id)
+    ? resolveHomeDevice(managers, id)
+    : findClassicUnit(managers, id)
+  return facade === null ? null : { facade, id, name }
+}
+
+// The units of the zone the lines open on. The list is depth first: what a
+// zone holds stands right under it, deeper than it.
+const listUnits = (
+  managers: Managers,
+  [zone, ...below]: readonly [ZoneEntry, ...ZoneEntry[]],
+): ZoneUnit[] => {
+  const next = below.find(({ level }) => level <= zone.level)
+  return [
+    zone,
+    ...(next === undefined ? below : below.slice(0, below.indexOf(next))),
+  ]
+    .map((entry) => resolveUnit(managers, entry))
+    .filter((unit) => unit !== null)
+}
+
 /**
- * The group of air-to-air units a zone id stands for. Only an id the zone
- * list gives is one: another spelling of a number, or a zone MELCloud
- * knows that holds no air-to-air unit, names nothing here.
+ * What a zone id stands for: a group of air-to-air units, and each of
+ * them. Only an id the zone list gives is one: another spelling of a
+ * number, or a zone MELCloud knows that holds no air-to-air unit, names
+ * nothing here.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
- * @returns The group to read or to write.
+ * @returns The group to write, and the units to read, in the order of the
+ * zone list.
  * @throws An {@link AccountNotSignedInError} when an account the id is
  * served by is configured and not signed in: the zone may well exist.
  * @throws A {@link ZoneNotFoundError} when the id names no zone the
  * accounts list now, is no zone id, or is one of an account the connector
  * holds no credentials for.
  */
-export const resolveAtaGroup = (
-  managers: Managers,
-  zoneId: string,
-): AtaGroup => {
+export const resolveAtaZone = (managers: Managers, zoneId: string): AtaZone => {
   const group = resolveGroup(managers, zoneId)
-  if (
-    group === null ||
-    listAtaZones(managers).every(({ id }) => id !== zoneId)
-  ) {
+  const zones = listAtaZones(managers)
+  const [zone, ...below] = zones.slice(
+    zones.findIndex(({ id }) => id === zoneId),
+  )
+  if (group === null || zone?.id !== zoneId) {
     throw new ZoneNotFoundError(zoneId)
   }
-  return group
+  return { group, units: listUnits(managers, [zone, ...below]) }
 }

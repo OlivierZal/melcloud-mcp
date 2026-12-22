@@ -1,7 +1,7 @@
-import { NoChangesError } from '@olivierzal/melcloud-api'
+import { combineAtaGroups, NoChangesError } from '@olivierzal/melcloud-api'
 
 import { toWriteFailure } from './failures.ts'
-import { type Managers, resolveAtaGroup } from './targets.ts'
+import { type Managers, type ZoneUnit, resolveAtaZone } from './targets.ts'
 import {
   type AtaGroupUpdate,
   type AtaGroupValues,
@@ -21,6 +21,10 @@ interface AtaGroupReading {
    */
   readonly memberModes: OperationModeName[]
   readonly state: AtaGroupValues
+  /**
+   * Each unit of the zone, in the order of the zone list.
+   */
+  readonly units: AtaUnitReading[]
   readonly zoneId: string
 }
 
@@ -43,8 +47,23 @@ interface AtaGroupWrite {
 }
 
 /**
- * MELCloud did not answer a read: its own failure, a paused account, a
- * session it refused.
+ * What one air-to-air unit holds now.
+ */
+interface AtaUnitReading {
+  readonly name: string
+  readonly operationMode: OperationModeName | null
+  readonly power: boolean
+  /**
+   * Whether the unit still talks to MELCloud. One that has been silent for
+   * about a day does not: what is read of it is the last MELCloud knew.
+   */
+  readonly reachable: boolean
+  readonly roomTemperature: number
+  readonly zoneId: string
+}
+
+/**
+ * A unit could not be read off the listing.
  */
 export class MelcloudReadError extends Error {
   public override readonly name = 'MelcloudReadError'
@@ -59,18 +78,38 @@ export class MelcloudReadError extends Error {
   }
 }
 
+const toUnitReading = ({ facade, id, name }: ZoneUnit): AtaUnitReading => {
+  const [operationMode = null] = toOperationModeNames(
+    facade.getMemberOperationModes({ poweredOnly: false }),
+  )
+  return {
+    name,
+    operationMode,
+    power: facade.power,
+    reachable: facade.isAvailable,
+    roomTemperature:
+      'roomTemperature' in facade
+        ? facade.roomTemperature
+        : facade.data.RoomTemperature,
+    zoneId: id,
+  }
+}
+
 /**
- * Reads the group of a zone.
+ * Reads a zone off the units the call listed when it opened: MELCloud is
+ * asked nothing more. Its own route for a group fails on some buildings
+ * whose units it lists well.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
- * @returns The group's state and the modes of its units that are on.
- * @throws A {@link MelcloudReadError} when MELCloud does not answer.
+ * @returns What the units hold together, and each of them.
+ * @throws A {@link MelcloudReadError} when a unit cannot be read.
  */
 export const readAtaGroup = async (
   managers: Managers,
   zoneId: string,
 ): Promise<AtaGroupReading> => {
-  const group = resolveAtaGroup(managers, zoneId)
+  const { units } = resolveAtaZone(managers, zoneId)
+  const group = combineAtaGroups(units.map(({ facade }) => facade))
   const result = await group.getGroup()
   if (!result.ok) {
     throw new MelcloudReadError(result.error.kind, { cause: result.error })
@@ -80,6 +119,7 @@ export const readAtaGroup = async (
       group.getMemberOperationModes({ poweredOnly: true }),
     ),
     state: toAtaGroupValues(result.value),
+    units: units.map((unit) => toUnitReading(unit)),
     zoneId,
   }
 }
@@ -103,7 +143,7 @@ export const writeAtaGroup = async (
   managers: Managers,
   { onSettled, update, zoneId }: AtaGroupWrite,
 ): Promise<void> => {
-  const group = resolveAtaGroup(managers, zoneId)
+  const { group } = resolveAtaZone(managers, zoneId)
   try {
     await group.updateGroupState(toClassicGroupState(update))
   } catch (error) {

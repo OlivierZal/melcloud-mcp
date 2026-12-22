@@ -63,6 +63,9 @@ type HorizontalVaneName = (typeof HORIZONTAL_VANES)[number]
 
 type VerticalVaneName = (typeof VERTICAL_VANES)[number]
 
+// What a field of the wire holds: a number, or none.
+type WireNumber = number | null | undefined
+
 /**
  * A change to apply to a group: only the fields to change. A field left
  * out, or `undefined`, is left as the units hold it.
@@ -99,7 +102,7 @@ export type OperationModeName = (typeof OPERATION_MODES)[number]
 const toNames = <TName extends string>(
   names: readonly TName[],
   numbers: Readonly<Record<TName, number>>,
-): ReadonlyMap<number, TName> =>
+): ReadonlyMap<WireNumber, TName> =>
   new Map(names.map((name) => [numbers[name], name]))
 
 const operationModeNames = toNames(OPERATION_MODES, ClassicOperationMode)
@@ -113,10 +116,9 @@ const horizontalVaneNames = toNames(HORIZONTAL_VANES, ClassicHorizontal)
 // A number the vocabulary does not hold reads as "not known", like a field
 // the units disagree on: a name is never made up for it.
 const toName = <TName extends string>(
-  names: ReadonlyMap<number, TName>,
-  value: number | null | undefined,
-): TName | null =>
-  typeof value === 'number' ? (names.get(value) ?? null) : null
+  names: ReadonlyMap<WireNumber, TName>,
+  value: WireNumber,
+): TName | null => names.get(value) ?? null
 
 /**
  * The operation modes of a group's powered units, by name.

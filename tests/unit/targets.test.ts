@@ -14,7 +14,7 @@ import {
 import {
   combineAccountGroups,
   listAtaZones,
-  resolveAtaGroup,
+  resolveAtaZone,
   ZoneNotFoundError,
 } from '../../src/melcloud/targets.ts'
 import {
@@ -129,10 +129,10 @@ describe('the zones of the two accounts', () => {
 
     expect(melcloud.classic?.getById('devices', 13)).not.toBeNull()
     expect(melcloud.home?.getById('unit-2')).not.toBeNull()
-    expect(() => resolveAtaGroup(melcloud, 'devices_13')).toThrow(
+    expect(() => resolveAtaZone(melcloud, 'devices_13')).toThrow(
       /No air-to-air zone "devices_13"/v,
     )
-    expect(() => resolveAtaGroup(melcloud, 'homeDevices_unit-2')).toThrow(
+    expect(() => resolveAtaZone(melcloud, 'homeDevices_unit-2')).toThrow(
       ZoneNotFoundError,
     )
   })
@@ -148,7 +148,7 @@ describe('the zones of the two accounts', () => {
       const melcloud = await open()
 
       expect(listAtaZones(melcloud).map(({ id }) => id)).not.toContain(zoneId)
-      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+      expect(() => resolveAtaZone(melcloud, zoneId)).toThrow(ZoneNotFoundError)
     },
   )
 
@@ -183,10 +183,10 @@ describe('the zones of the two accounts', () => {
         classic: 'signed_out',
         home: 'signed_out',
       })
-      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
+      expect(() => resolveAtaZone(melcloud, zoneId)).toThrow(
         AccountNotSignedInError,
       )
-      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(
+      expect(() => resolveAtaZone(melcloud, zoneId)).toThrow(
         `${accounts} not signed in, so zone "${zoneId}" is out of reach for now. The zone is not gone: it comes back with its ${waitedFor}`,
       )
 
@@ -207,7 +207,7 @@ describe('the zones of the two accounts', () => {
       home: 'signed_out',
     })
     expect(() =>
-      resolveAtaGroup(melcloud, 'mergedBuildings_1_building-1'),
+      resolveAtaZone(melcloud, 'mergedBuildings_1_building-1'),
     ).toThrow(
       'MELCloud Home is not signed in, so zone "mergedBuildings_1_building-1" is out of reach for now. The zone is not gone: it comes back with its account',
     )
@@ -235,7 +235,7 @@ describe('the zones of the two accounts', () => {
       })
 
       expect(melcloud.accounts.classic).toBe('signed_out')
-      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+      expect(() => resolveAtaZone(melcloud, zoneId)).toThrow(ZoneNotFoundError)
 
       await melcloud.close()
     },
@@ -261,17 +261,20 @@ describe('the zones of the two accounts', () => {
         AbortSignal.timeout(5000),
       )
 
-      expect(() => resolveAtaGroup(melcloud, zoneId)).toThrow(ZoneNotFoundError)
+      expect(() => resolveAtaZone(melcloud, zoneId)).toThrow(ZoneNotFoundError)
 
       await melcloud.close()
     },
   )
 
-  it('should say that MELCloud did not answer a read', async () => {
-    const melcloud = await open({
-      classicGroupStatus: 404,
-      homeBuildingName: 'Chalet',
-    })
+  it('should say that a unit could not be read', async () => {
+    const melcloud = await open({ homeBuildingName: 'Chalet' })
+    for (const { facade } of resolveAtaZone(melcloud, 'devices_11').units) {
+      vi.spyOn(facade, 'getGroup').mockResolvedValue({
+        error: { kind: 'server', status: 500 },
+        ok: false,
+      })
+    }
 
     await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
       MelcloudReadError,

@@ -834,16 +834,24 @@ describe('a sign-in that does not serve the account', () => {
   // and is then refused a request does not sign in again on its own,
   // outside the place: the next call does, in its turn.
   it('should not sign in again from a call that signed in, when MELCloud refuses one of its requests', async () => {
-    const requests = stageWire({ classicGroupStatus: 401 })
+    const requests = stageWire()
+    interceptWire(async (request, pass) =>
+      request.url.endsWith('/Group/SetAta')
+        ? new Response(null, { status: 401 })
+        : pass(),
+    )
     const { store } = createMemoryStore()
     const melcloud = await openMelcloud(
       toTestOptions(store, { home: null }),
       AbortSignal.timeout(5000),
     )
 
-    await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
-      'unauthorized',
-    )
+    await expect(
+      writeAtaGroup(melcloud, {
+        update: { power: false },
+        zoneId: 'buildings_1',
+      }),
+    ).rejects.toThrow('401')
 
     await melcloud.close()
 

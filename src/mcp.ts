@@ -71,6 +71,23 @@ const stateSchema = z
     'A null field is one that has no single value here: the units of the zone disagree on it, or a unit holds a value this list does not name',
   )
 
+const unitsSchema = z
+  .array(
+    z.object({
+      name: z.string(),
+      operationMode: z.enum(OPERATION_MODES).nullable(),
+      power: z.boolean(),
+      reachable: z
+        .boolean()
+        .describe(
+          'Whether the unit still talks to MELCloud. When it has been silent for about a day it does not, and its other values are the last MELCloud knew',
+        ),
+      roomTemperature: z.number().describe('In degrees Celsius'),
+      zoneId: z.string().describe('The unit alone, as a zone'),
+    }),
+  )
+  .describe('Each unit of the zone, in the order of the zone list')
+
 const updateFields = {
   fanSpeed: z.enum(FAN_SPEEDS).optional(),
   operationMode: z.enum(OPERATION_MODES).optional(),
@@ -107,6 +124,7 @@ const readOutputSchema = z.object({
     .array(z.enum(OPERATION_MODES))
     .describe('The operation mode of each unit of the zone that is on'),
   state: stateSchema,
+  units: unitsSchema,
   zoneId: z.string(),
   zones: zonesSchema.optional(),
 })
@@ -212,7 +230,7 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
     {
       annotations: { openWorldHint: true, readOnlyHint: true },
       description:
-        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions. A null field has no single value: the units disagree on it, or one holds a value that has no name here.',
+        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions, as one group, then unit by unit the room temperature, the mode and whether the unit still talks to MELCloud. A null field of the group has no single value: the units disagree on it, or one holds a value that has no name here.',
       inputSchema: readInputSchema,
       outputSchema: readOutputSchema,
       title: 'Read an air-to-air group',

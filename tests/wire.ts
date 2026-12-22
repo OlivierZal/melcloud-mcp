@@ -17,8 +17,6 @@ import { TEST_ENCRYPTION_KEY } from './secrets.ts'
  * What a scenario changes on the stand-in's answers.
  */
 export interface WireOptions {
-  readonly classicGroupState?: Readonly<Record<string, unknown>>
-  readonly classicGroupStatus?: number
   readonly classicListingStatus?: number
   readonly classicLogin?: Readonly<Record<string, unknown>>
   /**
@@ -37,6 +35,11 @@ export interface WireOptions {
    * hold underscores.
    */
   readonly hasSecondHouse?: boolean
+  /**
+   * "Bureau", a MELCloud Classic unit, has not talked to MELCloud for
+   * months: what the listing holds of it is the last MELCloud knew.
+   */
+  readonly hasSilentUnit?: boolean
   readonly homeBuildingName?: string
   readonly homeContextStatus?: number
   readonly homeSignInStatus?: number
@@ -137,12 +140,19 @@ const classicBuilding = (
 // "Domicile" holds two air-to-air units, one heating, one cooling and
 // switched off, and an air-to-water one. "Garage" holds an air-to-water
 // unit alone: no zone of this connector.
-const CLASSIC_BUILDINGS = [
+const toClassicBuildings = ({
+  hasSilentUnit,
+}: WireOptions): Record<string, unknown>[] => [
   classicBuilding(1, 'Domicile', [
     classicUnit({ DeviceID: 11, DeviceName: 'Salon' }),
     classicUnit(
       { DeviceID: 12, DeviceName: 'Bureau' },
-      { OperationMode: 3, Power: false },
+      {
+        OperationMode: 3,
+        Power: false,
+        RoomTemperature: 19.5,
+        ...(hasSilentUnit === true && { LastTimeStamp: '2026-05-03T07:00:00' }),
+      },
     ),
     classicUnit({ DeviceID: 13, DeviceName: 'Ballon', Type: 1 }),
   ]),
@@ -161,23 +171,10 @@ const CLASSIC_CHALET = classicBuilding(3, 'Chalet', [
   classicUnit({ BuildingID: 3, DeviceID: 31, DeviceName: 'Mezzanine' }),
 ])
 
-const toClassicListing = ({
-  hasSecondHouse,
-}: WireOptions): Record<string, unknown>[] =>
-  hasSecondHouse === true
-    ? [...CLASSIC_BUILDINGS, CLASSIC_CHALET]
-    : CLASSIC_BUILDINGS
-
-const CLASSIC_GROUP_STATE = {
-  FanSpeed: 3,
-  OperationMode: 0,
-  Power: null,
-  SetTemperature: 24,
-  VaneHorizontalDirection: 0,
-  VaneHorizontalSwing: false,
-  VaneVerticalDirection: 0,
-  VaneVerticalSwing: false,
-}
+const toClassicListing = (options: WireOptions): Record<string, unknown>[] => [
+  ...toClassicBuildings(options),
+  ...(options.hasSecondHouse === true ? [CLASSIC_CHALET] : []),
+]
 
 const homeCapabilities = {
   hasAirDirection: true,
@@ -379,19 +376,6 @@ const answerClassic = (
         Offline: false,
       })
     }
-    case '/Mitsubishi.Wifi.Client/Group/Get': {
-      return toJson(
-        {
-          Data: {
-            Group: {
-              Specification: { BuildingID: 1 },
-              State: { ...CLASSIC_GROUP_STATE, ...options.classicGroupState },
-            },
-          },
-        },
-        options.classicGroupStatus,
-      )
-    }
     case '/Mitsubishi.Wifi.Client/Group/SetAta': {
       return toJson(
         options.classicWrite ?? { AttributeErrors: null, Success: true },
@@ -525,6 +509,34 @@ const untilAnswered = async (
   signal.throwIfAborted()
 }
 
+// Node holds a Request weakly behind its signal: one collected while its
+// answer is awaited never hears that it was given up, and the call under
+// test then waits for ever. The connector is not concerned: `fetch` holds
+// the signal it is given.
+const awaitedRequests = new Set<Request>()
+
+// `fetch`, answered by a test: each request is held until its answer.
+const answerHeld =
+  (
+    answer: (
+      request: Request,
+      input: string | Request | URL,
+      init?: RequestInit,
+    ) => Promise<Response>,
+  ) =>
+  async (
+    input: string | Request | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const request = new Request(input, init)
+    awaitedRequests.add(request)
+    try {
+      return await answer(request, input, init)
+    } finally {
+      awaitedRequests.delete(request)
+    }
+  }
+
 /**
  * Replaces `fetch` with the MELCloud stand-in for the test that runs.
  * Requests to any other host are refused, loudly.
@@ -535,8 +547,7 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
   const requests: WireRequest[] = []
   vi.stubGlobal(
     'fetch',
-    async (input: string | Request | URL, init?: RequestInit) => {
-      const request = new Request(input, init)
+    answerHeld(async (request) => {
       const url = new URL(request.url)
       const { origin, pathname } = url
       // As `fetch` does: a request whose signal has fired is not sent.
@@ -569,7 +580,7 @@ export const stageWire = (options: WireOptions = {}): WireRequest[] => {
         return answerHomeSignIn(url, request.method, options)
       }
       throw new TypeError(`Unexpected request to ${origin}`)
-    },
+    }),
   )
   return requests
 }
@@ -588,8 +599,9 @@ export const interceptWire = (
   const staged = globalThis.fetch
   vi.stubGlobal(
     'fetch',
-    async (input: string | Request | URL, init?: RequestInit) =>
-      answer(new Request(input, init), async () => staged(input, init)),
+    answerHeld(async (request, input, init) =>
+      answer(request, async () => staged(input, init)),
+    ),
   )
 }
 
