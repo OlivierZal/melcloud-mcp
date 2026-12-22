@@ -9,11 +9,11 @@ credentials stay there, and only you can sign in to it.
 
 ## What Claude can do with it
 
-| Tool                     | What it does                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `list_ata_zones`         | Lists the zones that hold air-to-air units: buildings, floors, areas and single units.                                                                                               |
-| `get_ata_group_state`    | Reads what the units of a zone hold now: power, mode, target temperature, fan speed and vane positions. For each unit, its room temperature, and whether it still talks to MELCloud. |
-| `update_ata_group_state` | Changes one or several of those settings on every unit of a zone at once.                                                                                                            |
+| Tool                     | What it does                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_ata_zones`         | Lists the zones that hold air-to-air units: buildings, floors, areas and single units.                                                                                         |
+| `get_ata_group_state`    | Reads what the units of a zone hold now: power, mode, target temperature, fan speed and vane positions. For each unit, its room temperature, and whether it talks to MELCloud. |
+| `update_ata_group_state` | Changes one or several of those settings on every unit of a zone at once.                                                                                                      |
 
 A zone can be a whole building, a floor, an area or a single unit. A
 setting reads as `null` when the zone has no single value for it,

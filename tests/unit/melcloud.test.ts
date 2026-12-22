@@ -167,7 +167,7 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
-      units: [BUREAU, SALON],
+      units: [SALON, BUREAU],
       zoneId: 'buildings_1',
     })
   })
@@ -189,12 +189,50 @@ describe('the MELCloud accounts of a request', () => {
     const { melcloud } = await stage({ hasSilentUnit: true })
 
     await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
-      units: [{ ...BUREAU, reachable: false }, CHAMBRE, SALON],
+      units: [
+        SALON,
+        { ...BUREAU, reachable: false },
+        { ...CHAMBRE, reachable: false },
+      ],
     })
     await expect(readAtaGroup(melcloud, 'devices_12')).resolves.toMatchObject({
       state: { operationMode: 'cool', power: false, setTemperature: 24 },
       units: [{ ...BUREAU, reachable: false }],
     })
+  })
+
+  // One unit MELCloud knows little of used to be able to take the whole
+  // zone down with it: the answer was refused by its own schema.
+  it('should read a zone over a unit listed without its temperature or its power', async () => {
+    const { melcloud } = await stage({ hasBlankUnit: true })
+
+    await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
+      memberModes: ['heat'],
+      state: { power: null },
+      units: [
+        { ...SALON, power: false, roomTemperature: null },
+        BUREAU,
+        CHAMBRE,
+      ],
+    })
+  })
+
+  // Wherever MELCloud stands them, and whatever it lists of the place: a
+  // read covers the units a write reaches.
+  it.each([
+    {
+      names: ['Cave', 'Grenier', 'Studio', 'Palier', 'Alcôve'],
+      zoneId: 'buildings_4',
+    },
+    { names: ['Palier', 'Alcôve'], zoneId: 'floors_5' },
+    { names: ['Studio'], zoneId: 'areas_1' },
+    { names: ['Alcôve'], zoneId: 'areas_2' },
+    { names: ['Cave'], zoneId: 'devices_41' },
+  ])('should read every unit under $zoneId', async ({ names, zoneId }) => {
+    const { melcloud } = await stage({ hasFloors: true })
+    const { units } = await readAtaGroup(melcloud, zoneId)
+
+    expect(units.map(({ name }) => name)).toStrictEqual(names)
   })
 
   it('should read a single unit of each account', async () => {
@@ -225,7 +263,7 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
-      units: [BUREAU, CHAMBRE, SALON],
+      units: [SALON, BUREAU, CHAMBRE],
       zoneId: HOUSE,
     })
   })

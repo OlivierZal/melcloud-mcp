@@ -1,7 +1,11 @@
-import { combineAtaGroups, NoChangesError } from '@olivierzal/melcloud-api'
+import {
+  combineAtaGroups,
+  getZoneId,
+  NoChangesError,
+} from '@olivierzal/melcloud-api'
 
 import { toWriteFailure } from './failures.ts'
-import { type Managers, type ZoneUnit, resolveAtaZone } from './targets.ts'
+import { type AtaUnitFacade, type Managers, resolveAtaZone } from './targets.ts'
 import {
   type AtaGroupUpdate,
   type AtaGroupValues,
@@ -21,9 +25,6 @@ interface AtaGroupReading {
    */
   readonly memberModes: OperationModeName[]
   readonly state: AtaGroupValues
-  /**
-   * Each unit of the zone, in the order of the zone list.
-   */
   readonly units: AtaUnitReading[]
   readonly zoneId: string
 }
@@ -54,11 +55,11 @@ interface AtaUnitReading {
   readonly operationMode: OperationModeName | null
   readonly power: boolean
   /**
-   * Whether the unit still talks to MELCloud. One that has been silent for
-   * about a day does not: what is read of it is the last MELCloud knew.
+   * Whether the unit talks to MELCloud. What is read of one that does not
+   * is the last MELCloud knew.
    */
   readonly reachable: boolean
-  readonly roomTemperature: number
+  readonly roomTemperature: number | null
   readonly zoneId: string
 }
 
@@ -78,20 +79,39 @@ export class MelcloudReadError extends Error {
   }
 }
 
-const toUnitReading = ({ facade, id, name }: ZoneUnit): AtaUnitReading => {
+// The SDK hands a unit's values as MELCloud lists them: a temperature that
+// is missing is told as such, and never takes the whole zone with it.
+const toTemperature = (value: number): number | null =>
+  Number.isFinite(value) ? value : null
+
+// What each account says in its own way. A unit out of reach is one that
+// MELCloud Home lists disconnected, the SDK's own rule for that account
+// taking a client that outlives a call; on MELCloud Classic, one that has
+// been silent for about a day, the date being in the listing.
+const toAccountReading = (
+  facade: AtaUnitFacade,
+): Pick<AtaUnitReading, 'reachable' | 'roomTemperature' | 'zoneId'> =>
+  'isConnected' in facade
+    ? {
+        reachable: facade.isConnected,
+        roomTemperature: toTemperature(facade.roomTemperature),
+        zoneId: getZoneId(facade.id, 'homeDevices'),
+      }
+    : {
+        reachable: facade.isAvailable,
+        roomTemperature: toTemperature(facade.data.RoomTemperature),
+        zoneId: getZoneId(facade.id, 'devices'),
+      }
+
+const toUnitReading = (facade: AtaUnitFacade): AtaUnitReading => {
   const [operationMode = null] = toOperationModeNames(
     facade.getMemberOperationModes({ poweredOnly: false }),
   )
   return {
-    name,
+    ...toAccountReading(facade),
+    name: facade.name,
     operationMode,
-    power: facade.power,
-    reachable: facade.isAvailable,
-    roomTemperature:
-      'roomTemperature' in facade
-        ? facade.roomTemperature
-        : facade.data.RoomTemperature,
-    zoneId: id,
+    power: facade.getMemberOperationModes({ poweredOnly: true }).length > 0,
   }
 }
 
@@ -109,7 +129,7 @@ export const readAtaGroup = async (
   zoneId: string,
 ): Promise<AtaGroupReading> => {
   const { units } = resolveAtaZone(managers, zoneId)
-  const group = combineAtaGroups(units.map(({ facade }) => facade))
+  const group = combineAtaGroups(units)
   const result = await group.getGroup()
   if (!result.ok) {
     throw new MelcloudReadError(result.error.kind, { cause: result.error })

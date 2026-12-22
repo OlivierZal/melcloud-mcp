@@ -73,20 +73,20 @@ const stateSchema = z
 
 const unitsSchema = z
   .array(
-    z.object({
+    z.looseObject({
       name: z.string(),
       operationMode: z.enum(OPERATION_MODES).nullable(),
       power: z.boolean(),
       reachable: z
         .boolean()
         .describe(
-          'Whether the unit still talks to MELCloud. When it has been silent for about a day it does not, and its other values are the last MELCloud knew',
+          'Whether the unit talks to MELCloud. Its other values are otherwise the last MELCloud knew',
         ),
-      roomTemperature: z.number().describe('In degrees Celsius'),
+      roomTemperature: z.number().nullable().describe('In degrees Celsius'),
       zoneId: z.string().describe('The unit alone, as a zone'),
     }),
   )
-  .describe('Each unit of the zone, in the order of the zone list')
+  .describe('Each unit of the zone')
 
 const updateFields = {
   fanSpeed: z.enum(FAN_SPEEDS).optional(),
@@ -105,7 +105,10 @@ const updateFields = {
 
 const zoneIdSchema = z.string().min(1).describe('A zone id from the zone list')
 
-const listOutputSchema = z.object({
+// The answers are loose objects: a client may check one against the tools
+// it listed before the last deployment, and would refuse a field added
+// since if the schema were closed on its own.
+const listOutputSchema = z.looseObject({
   accounts: accountsSchema,
   zones: zonesSchema,
 })
@@ -118,7 +121,7 @@ const readInputSchema = z.object({
   zoneId: zoneIdSchema,
 })
 
-const readOutputSchema = z.object({
+const readOutputSchema = z.looseObject({
   accounts: accountsSchema,
   memberModes: z
     .array(z.enum(OPERATION_MODES))
@@ -154,7 +157,7 @@ const updateInputSchema = z
     { error: COOLING_FLOOR, path: ['setTemperature'] },
   )
 
-const updateOutputSchema = z.object({
+const updateOutputSchema = z.looseObject({
   accounts: accountsSchema,
   requested: z
     .object(updateFields)

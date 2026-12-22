@@ -31,13 +31,24 @@ export interface WireOptions {
    */
   readonly delayMs?: number
   /**
+   * "Salon", a MELCloud Classic unit, is listed with neither its room
+   * temperature nor whether it is on.
+   */
+  readonly hasBlankUnit?: boolean
+  /**
+   * "Manoir", a MELCloud Classic house with a floor and areas, one of its
+   * units under an area the listing does not carry.
+   */
+  readonly hasFloors?: boolean
+  /**
    * A second house both accounts list, "Chalet", whose MELCloud Home ids
    * hold underscores.
    */
   readonly hasSecondHouse?: boolean
   /**
-   * "Bureau", a MELCloud Classic unit, has not talked to MELCloud for
-   * months: what the listing holds of it is the last MELCloud knew.
+   * A unit of each account no longer talks to MELCloud: "Bureau" has been
+   * silent for months, "Chambre" is listed disconnected. What the listing
+   * holds of them is the last MELCloud knew.
    */
   readonly hasSilentUnit?: boolean
   readonly homeBuildingName?: string
@@ -141,10 +152,16 @@ const classicBuilding = (
 // switched off, and an air-to-water one. "Garage" holds an air-to-water
 // unit alone: no zone of this connector.
 const toClassicBuildings = ({
+  hasBlankUnit,
   hasSilentUnit,
 }: WireOptions): Record<string, unknown>[] => [
   classicBuilding(1, 'Domicile', [
-    classicUnit({ DeviceID: 11, DeviceName: 'Salon' }),
+    classicUnit(
+      { DeviceID: 11, DeviceName: 'Salon' },
+      hasBlankUnit === true
+        ? { Power: undefined, RoomTemperature: undefined }
+        : {},
+    ),
     classicUnit(
       { DeviceID: 12, DeviceName: 'Bureau' },
       {
@@ -171,9 +188,62 @@ const CLASSIC_CHALET = classicBuilding(3, 'Chalet', [
   classicUnit({ BuildingID: 3, DeviceID: 31, DeviceName: 'Mezzanine' }),
 ])
 
+// "Manoir": "Cave" stands right under the building, "Studio" in the area
+// "Annexe", "Palier" on the floor "Étage", "Alcôve" in "Suite", an area of
+// that floor, and "Grenier" in an area the listing does not carry.
+const manoirUnit = (
+  id: number,
+  name: string,
+  place: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> =>
+  classicUnit({ BuildingID: 4, DeviceID: id, DeviceName: name, ...place })
+
+const manoirArea = (
+  id: number,
+  name: string,
+  { devices, floor }: { devices: readonly unknown[]; floor: number | null },
+): Record<string, unknown> => ({
+  BuildingId: 4,
+  Devices: devices,
+  FloorId: floor,
+  ID: id,
+  Name: name,
+})
+
+const CLASSIC_MANOIR = {
+  ...classicBuilding(4, 'Manoir', []),
+  Structure: {
+    Areas: [
+      manoirArea(1, 'Annexe', {
+        devices: [manoirUnit(42, 'Studio', { AreaID: 1 })],
+        floor: null,
+      }),
+    ],
+    Devices: [
+      manoirUnit(41, 'Cave'),
+      manoirUnit(45, 'Grenier', { AreaID: 99 }),
+    ],
+    Floors: [
+      {
+        Areas: [
+          manoirArea(2, 'Suite', {
+            devices: [manoirUnit(44, 'Alcôve', { AreaID: 2, FloorID: 5 })],
+            floor: 5,
+          }),
+        ],
+        BuildingId: 4,
+        Devices: [manoirUnit(43, 'Palier', { FloorID: 5 })],
+        ID: 5,
+        Name: 'Étage',
+      },
+    ],
+  },
+}
+
 const toClassicListing = (options: WireOptions): Record<string, unknown>[] => [
   ...toClassicBuildings(options),
   ...(options.hasSecondHouse === true ? [CLASSIC_CHALET] : []),
+  ...(options.hasFloors === true ? [CLASSIC_MANOIR] : []),
 ]
 
 const homeCapabilities = {
@@ -295,12 +365,18 @@ const HOME_CHALET = {
 // answers no timezone: the SDK reads the identity and refuses the rest.
 const toHomeContext = ({
   hasSecondHouse,
+  hasSilentUnit,
   homeBuildingName = 'Domicile',
   isHomeBuildingDrifted,
 }: WireOptions): Record<string, unknown> => ({
   buildings: [
     {
-      airToAirUnits: [homeUnit('unit-1', 'Chambre')],
+      airToAirUnits: [
+        {
+          ...homeUnit('unit-1', 'Chambre'),
+          isConnected: hasSilentUnit !== true,
+        },
+      ],
       airToWaterUnits: [HOME_WATER_UNIT],
       id: 'building-1',
       name: homeBuildingName,

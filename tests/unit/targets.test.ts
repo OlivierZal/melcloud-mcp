@@ -12,7 +12,7 @@ import {
   writeAtaGroup,
 } from '../../src/melcloud/group.ts'
 import {
-  combineAccountGroups,
+  combineAccountZones,
   listAtaZones,
   resolveAtaZone,
   ZoneNotFoundError,
@@ -51,17 +51,22 @@ const toGroup = (failure?: Error): AtaGroup => ({
 
 // The house of two groups, which exists as soon as both do.
 const toHouse = (classic: AtaGroup, home: AtaGroup): AtaGroup => {
-  const house = combineAccountGroups(classic, home)
+  const house = combineAccountZones(
+    { group: classic, units: [] },
+    { group: home, units: [] },
+  )
   if (house === null) {
     throw new Error('Two groups make a house')
   }
-  return house
+  return house.group
 }
 
 describe('the two accounts of a merged house', () => {
   it('should be no group when either half is missing', () => {
-    expect(combineAccountGroups(null, toGroup())).toBeNull()
-    expect(combineAccountGroups(toGroup(), null)).toBeNull()
+    const half = { group: toGroup(), units: [] }
+
+    expect(combineAccountZones(null, half)).toBeNull()
+    expect(combineAccountZones(half, null)).toBeNull()
   })
 
   it('should read and write as one group', async () => {
@@ -269,7 +274,7 @@ describe('the zones of the two accounts', () => {
 
   it('should say that a unit could not be read', async () => {
     const melcloud = await open({ homeBuildingName: 'Chalet' })
-    for (const { facade } of resolveAtaZone(melcloud, 'devices_11').units) {
+    for (const facade of resolveAtaZone(melcloud, 'devices_11').units) {
       vi.spyOn(facade, 'getGroup').mockResolvedValue({
         error: { kind: 'server', status: 500 },
         ok: false,
