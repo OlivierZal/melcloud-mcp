@@ -114,6 +114,12 @@ const listOutputSchema = z.looseObject({
 })
 
 const readInputSchema = z.object({
+  includeUnits: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether to answer with each unit of the zone too: its room temperature, its mode, whether it is on and whether it talks to MELCloud',
+    ),
   includeZones: z
     .boolean()
     .optional()
@@ -127,7 +133,7 @@ const readOutputSchema = z.looseObject({
     .array(z.enum(OPERATION_MODES))
     .describe('The operation mode of each unit of the zone that is on'),
   state: stateSchema,
-  units: unitsSchema,
+  units: unitsSchema.optional(),
   zoneId: z.string(),
   zones: zonesSchema.optional(),
 })
@@ -233,17 +239,25 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
     {
       annotations: { openWorldHint: true, readOnlyHint: true },
       description:
-        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions, as one group, then unit by unit the room temperature, the mode and whether the unit still talks to MELCloud. A null field of the group has no single value: the units disagree on it, or one holds a value that has no name here.',
+        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions. A null field has no single value: the units disagree on it, or one holds a value that has no name here. Ask for the units to read each of them, with its room temperature.',
       inputSchema: readInputSchema,
       outputSchema: readOutputSchema,
       title: 'Read an air-to-air group',
     },
-    async ({ includeZones: shouldIncludeZones, zoneId }) =>
-      answer(open, async (melcloud) => ({
-        ...(await readAtaGroup(melcloud, zoneId)),
-        accounts: melcloud.accounts,
-        ...(shouldIncludeZones === true && { zones: listAtaZones(melcloud) }),
-      })),
+    async ({
+      includeUnits: shouldIncludeUnits,
+      includeZones: shouldIncludeZones,
+      zoneId,
+    }) =>
+      answer(open, async (melcloud) => {
+        const { units, ...group } = await readAtaGroup(melcloud, zoneId)
+        return {
+          ...group,
+          accounts: melcloud.accounts,
+          ...(shouldIncludeUnits === true && { units }),
+          ...(shouldIncludeZones === true && { zones: listAtaZones(melcloud) }),
+        }
+      }),
   )
 }
 
