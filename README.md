@@ -116,6 +116,25 @@ connector's folder: wrangler reads the Worker's name there.
    (`git checkout wrangler.jsonc`): later deploys find the stores either
    way, and discarding it keeps `git pull` simple.
 
+## Let Cloudflare deploy it (optional)
+
+Cloudflare can deploy the connector by itself each time the `main` branch
+of your own GitHub copy changes. In its dashboard, open the Worker, then
+**Settings**, **Build**, and connect your repository:
+
+- **Build variables and secrets**: add `NODE_AUTH_TOKEN`, marked as a
+  secret, with your GitHub token. The Worker's own **Variables and
+  Secrets** is another section: a token put there reaches the connector,
+  not the build.
+- **Build configuration**: `npm run deploy` as the deploy command, and no
+  build command.
+- **Branch control**: `main`, with **Enable Preview Builds** unticked.
+
+Every change to `main` then goes live without you, the updates of its
+dependencies included. When the GitHub token expires, builds fail and the
+connector goes on running as it is: put a new token in its place, then
+retry the last build.
+
 ## Connect it to Claude
 
 In Claude, open the connectors page (`claude.ai/customize/connectors`),
