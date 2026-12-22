@@ -1,7 +1,7 @@
-import { NoChangesError } from '@olivierzal/melcloud-api'
+import { getZoneId, NoChangesError } from '@olivierzal/melcloud-api'
 
 import { toWriteFailure } from './failures.ts'
-import { type Managers, resolveAtaGroup } from './targets.ts'
+import { type AtaUnitFacade, type Managers, resolveAtaZone } from './targets.ts'
 import {
   type AtaGroupUpdate,
   type AtaGroupValues,
@@ -21,6 +21,7 @@ interface AtaGroupReading {
    */
   readonly memberModes: OperationModeName[]
   readonly state: AtaGroupValues
+  readonly units: AtaUnitReading[]
   readonly zoneId: string
 }
 
@@ -43,8 +44,23 @@ interface AtaGroupWrite {
 }
 
 /**
- * MELCloud did not answer a read: its own failure, a paused account, a
- * session it refused.
+ * What one air-to-air unit holds now.
+ */
+interface AtaUnitReading {
+  readonly name: string
+  readonly operationMode: OperationModeName | null
+  readonly power: boolean
+  /**
+   * Whether the unit talks to MELCloud. What is read of one that does not
+   * is the last MELCloud knew.
+   */
+  readonly reachable: boolean
+  readonly roomTemperature: number | null
+  readonly zoneId: string
+}
+
+/**
+ * A zone could not be read off the listing.
  */
 export class MelcloudReadError extends Error {
   public override readonly name = 'MelcloudReadError'
@@ -55,22 +71,59 @@ export class MelcloudReadError extends Error {
    * @param options - What the error carries beyond its message.
    */
   public constructor(kind: string, options?: ErrorOptions) {
-    super(`MELCloud did not answer the read (${kind})`, options)
+    super(`The zone could not be read (${kind})`, options)
+  }
+}
+
+// The SDK hands a unit's values as MELCloud lists them: a temperature that
+// is missing is told as such, and never takes the whole zone with it.
+const toTemperature = (value: number): number | null =>
+  Number.isFinite(value) ? value : null
+
+// What each account says in its own way. A unit out of reach is one that
+// MELCloud Home lists disconnected, the SDK's own rule for that account
+// taking a client that outlives a call; on MELCloud Classic, one that has
+// been silent for about a day, the date being in the listing.
+const toAccountReading = (
+  facade: AtaUnitFacade,
+): Pick<AtaUnitReading, 'reachable' | 'roomTemperature' | 'zoneId'> =>
+  'isConnected' in facade
+    ? {
+        reachable: facade.isConnected,
+        roomTemperature: toTemperature(facade.roomTemperature),
+        zoneId: getZoneId(facade.id, 'homeDevices'),
+      }
+    : {
+        reachable: facade.isAvailable,
+        roomTemperature: toTemperature(facade.data.RoomTemperature),
+        zoneId: getZoneId(facade.id, 'devices'),
+      }
+
+const toUnitReading = (facade: AtaUnitFacade): AtaUnitReading => {
+  const [operationMode = null] = toOperationModeNames(
+    facade.getMemberOperationModes({ poweredOnly: false }),
+  )
+  return {
+    ...toAccountReading(facade),
+    name: facade.name,
+    operationMode,
+    power: facade.getMemberOperationModes({ poweredOnly: true }).length > 0,
   }
 }
 
 /**
- * Reads the group of a zone.
+ * Reads a zone off the units the call listed when it opened: MELCloud is
+ * asked nothing more.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
- * @returns The group's state and the modes of its units that are on.
- * @throws A {@link MelcloudReadError} when MELCloud does not answer.
+ * @returns What the units hold together, and each of them.
+ * @throws A {@link MelcloudReadError} when the zone cannot be read.
  */
 export const readAtaGroup = async (
   managers: Managers,
   zoneId: string,
 ): Promise<AtaGroupReading> => {
-  const group = resolveAtaGroup(managers, zoneId)
+  const { group, units } = resolveAtaZone(managers, zoneId)
   const result = await group.getGroup()
   if (!result.ok) {
     throw new MelcloudReadError(result.error.kind, { cause: result.error })
@@ -80,6 +133,7 @@ export const readAtaGroup = async (
       group.getMemberOperationModes({ poweredOnly: true }),
     ),
     state: toAtaGroupValues(result.value),
+    units: units.map((unit) => toUnitReading(unit)),
     zoneId,
   }
 }
@@ -103,7 +157,7 @@ export const writeAtaGroup = async (
   managers: Managers,
   { onSettled, update, zoneId }: AtaGroupWrite,
 ): Promise<void> => {
-  const group = resolveAtaGroup(managers, zoneId)
+  const { group } = resolveAtaZone(managers, zoneId)
   try {
     await group.updateGroupState(toClassicGroupState(update))
   } catch (error) {

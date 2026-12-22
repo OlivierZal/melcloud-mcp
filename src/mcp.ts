@@ -71,6 +71,23 @@ const stateSchema = z
     'A null field is one that has no single value here: the units of the zone disagree on it, or a unit holds a value this list does not name',
   )
 
+const unitsSchema = z
+  .array(
+    z.looseObject({
+      name: z.string(),
+      operationMode: z.enum(OPERATION_MODES).nullable(),
+      power: z.boolean(),
+      reachable: z
+        .boolean()
+        .describe(
+          'Whether the unit talks to MELCloud. Its other values are otherwise the last MELCloud knew',
+        ),
+      roomTemperature: z.number().nullable().describe('In degrees Celsius'),
+      zoneId: z.string().describe('The unit alone, as a zone'),
+    }),
+  )
+  .describe('Each unit of the zone')
+
 const updateFields = {
   fanSpeed: z.enum(FAN_SPEEDS).optional(),
   operationMode: z.enum(OPERATION_MODES).optional(),
@@ -88,7 +105,10 @@ const updateFields = {
 
 const zoneIdSchema = z.string().min(1).describe('A zone id from the zone list')
 
-const listOutputSchema = z.object({
+// The answers are loose objects: a client may check one against the tools
+// it listed before the last deployment, and would refuse a field added
+// since if the schema were closed on its own.
+const listOutputSchema = z.looseObject({
   accounts: accountsSchema,
   zones: zonesSchema,
 })
@@ -101,12 +121,13 @@ const readInputSchema = z.object({
   zoneId: zoneIdSchema,
 })
 
-const readOutputSchema = z.object({
+const readOutputSchema = z.looseObject({
   accounts: accountsSchema,
   memberModes: z
     .array(z.enum(OPERATION_MODES))
     .describe('The operation mode of each unit of the zone that is on'),
   state: stateSchema,
+  units: unitsSchema,
   zoneId: z.string(),
   zones: zonesSchema.optional(),
 })
@@ -136,7 +157,7 @@ const updateInputSchema = z
     { error: COOLING_FLOOR, path: ['setTemperature'] },
   )
 
-const updateOutputSchema = z.object({
+const updateOutputSchema = z.looseObject({
   accounts: accountsSchema,
   requested: z
     .object(updateFields)
@@ -212,7 +233,7 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
     {
       annotations: { openWorldHint: true, readOnlyHint: true },
       description:
-        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions. A null field has no single value: the units disagree on it, or one holds a value that has no name here.',
+        'Read what the air-to-air units of a zone hold now: power, operation mode, target temperature, fan speed and vane positions, as one group, then unit by unit the room temperature, the mode and whether the unit still talks to MELCloud. A null field of the group has no single value: the units disagree on it, or one holds a value that has no name here.',
       inputSchema: readInputSchema,
       outputSchema: readOutputSchema,
       title: 'Read an air-to-air group',

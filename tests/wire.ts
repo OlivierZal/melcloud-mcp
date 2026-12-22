@@ -17,8 +17,6 @@ import { TEST_ENCRYPTION_KEY } from './secrets.ts'
  * What a scenario changes on the stand-in's answers.
  */
 export interface WireOptions {
-  readonly classicGroupState?: Readonly<Record<string, unknown>>
-  readonly classicGroupStatus?: number
   readonly classicListingStatus?: number
   readonly classicLogin?: Readonly<Record<string, unknown>>
   /**
@@ -33,10 +31,26 @@ export interface WireOptions {
    */
   readonly delayMs?: number
   /**
+   * "Salon", a MELCloud Classic unit, is listed with neither its room
+   * temperature nor whether it is on.
+   */
+  readonly hasBlankUnit?: boolean
+  /**
+   * "Manoir", a MELCloud Classic house with a floor and areas, one of its
+   * units under an area the listing does not carry.
+   */
+  readonly hasFloors?: boolean
+  /**
    * A second house both accounts list, "Chalet", whose MELCloud Home ids
    * hold underscores.
    */
   readonly hasSecondHouse?: boolean
+  /**
+   * A unit of each account no longer talks to MELCloud: "Bureau" has been
+   * silent for months, "Chambre" is listed disconnected. What the listing
+   * holds of them is the last MELCloud knew.
+   */
+  readonly hasSilentUnit?: boolean
   readonly homeBuildingName?: string
   readonly homeContextStatus?: number
   readonly homeSignInStatus?: number
@@ -137,12 +151,25 @@ const classicBuilding = (
 // "Domicile" holds two air-to-air units, one heating, one cooling and
 // switched off, and an air-to-water one. "Garage" holds an air-to-water
 // unit alone: no zone of this connector.
-const CLASSIC_BUILDINGS = [
+const toClassicBuildings = ({
+  hasBlankUnit,
+  hasSilentUnit,
+}: WireOptions): Record<string, unknown>[] => [
   classicBuilding(1, 'Domicile', [
-    classicUnit({ DeviceID: 11, DeviceName: 'Salon' }),
+    classicUnit(
+      { DeviceID: 11, DeviceName: 'Salon' },
+      hasBlankUnit === true
+        ? { Power: undefined, RoomTemperature: undefined }
+        : {},
+    ),
     classicUnit(
       { DeviceID: 12, DeviceName: 'Bureau' },
-      { OperationMode: 3, Power: false },
+      {
+        OperationMode: 3,
+        Power: false,
+        RoomTemperature: 19.5,
+        ...(hasSilentUnit === true && { LastTimeStamp: '2026-05-03T07:00:00' }),
+      },
     ),
     classicUnit({ DeviceID: 13, DeviceName: 'Ballon', Type: 1 }),
   ]),
@@ -161,23 +188,63 @@ const CLASSIC_CHALET = classicBuilding(3, 'Chalet', [
   classicUnit({ BuildingID: 3, DeviceID: 31, DeviceName: 'Mezzanine' }),
 ])
 
-const toClassicListing = ({
-  hasSecondHouse,
-}: WireOptions): Record<string, unknown>[] =>
-  hasSecondHouse === true
-    ? [...CLASSIC_BUILDINGS, CLASSIC_CHALET]
-    : CLASSIC_BUILDINGS
+// "Manoir": "Cave" stands right under the building, "Studio" in the area
+// "Annexe", "Palier" on the floor "Étage", "Alcôve" in "Suite", an area of
+// that floor, and "Grenier" in an area the listing does not carry.
+const manoirUnit = (
+  id: number,
+  name: string,
+  place: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> =>
+  classicUnit({ BuildingID: 4, DeviceID: id, DeviceName: name, ...place })
 
-const CLASSIC_GROUP_STATE = {
-  FanSpeed: 3,
-  OperationMode: 0,
-  Power: null,
-  SetTemperature: 24,
-  VaneHorizontalDirection: 0,
-  VaneHorizontalSwing: false,
-  VaneVerticalDirection: 0,
-  VaneVerticalSwing: false,
+const manoirArea = (
+  id: number,
+  name: string,
+  { devices, floor }: { devices: readonly unknown[]; floor: number | null },
+): Record<string, unknown> => ({
+  BuildingId: 4,
+  Devices: devices,
+  FloorId: floor,
+  ID: id,
+  Name: name,
+})
+
+const CLASSIC_MANOIR = {
+  ...classicBuilding(4, 'Manoir', []),
+  Structure: {
+    Areas: [
+      manoirArea(1, 'Annexe', {
+        devices: [manoirUnit(42, 'Studio', { AreaID: 1 })],
+        floor: null,
+      }),
+    ],
+    Devices: [
+      manoirUnit(41, 'Cave'),
+      manoirUnit(45, 'Grenier', { AreaID: 99 }),
+    ],
+    Floors: [
+      {
+        Areas: [
+          manoirArea(2, 'Suite', {
+            devices: [manoirUnit(44, 'Alcôve', { AreaID: 2, FloorID: 5 })],
+            floor: 5,
+          }),
+        ],
+        BuildingId: 4,
+        Devices: [manoirUnit(43, 'Palier', { FloorID: 5 })],
+        ID: 5,
+        Name: 'Étage',
+      },
+    ],
+  },
 }
+
+const toClassicListing = (options: WireOptions): Record<string, unknown>[] => [
+  ...toClassicBuildings(options),
+  ...(options.hasSecondHouse === true ? [CLASSIC_CHALET] : []),
+  ...(options.hasFloors === true ? [CLASSIC_MANOIR] : []),
+]
 
 const homeCapabilities = {
   hasAirDirection: true,
@@ -298,12 +365,18 @@ const HOME_CHALET = {
 // answers no timezone: the SDK reads the identity and refuses the rest.
 const toHomeContext = ({
   hasSecondHouse,
+  hasSilentUnit,
   homeBuildingName = 'Domicile',
   isHomeBuildingDrifted,
 }: WireOptions): Record<string, unknown> => ({
   buildings: [
     {
-      airToAirUnits: [homeUnit('unit-1', 'Chambre')],
+      airToAirUnits: [
+        {
+          ...homeUnit('unit-1', 'Chambre'),
+          isConnected: hasSilentUnit !== true,
+        },
+      ],
       airToWaterUnits: [HOME_WATER_UNIT],
       id: 'building-1',
       name: homeBuildingName,
@@ -344,6 +417,9 @@ interface ClassicRequest {
   readonly path: string
 }
 
+// What `fetch` is asked for.
+type FetchInput = string | Request | URL
+
 const readBody = (body: unknown): unknown => {
   if (typeof body !== 'string') {
     return null
@@ -378,19 +454,6 @@ const answerClassic = (
         NextCommunication: '2026-12-21T07:01:00',
         Offline: false,
       })
-    }
-    case '/Mitsubishi.Wifi.Client/Group/Get': {
-      return toJson(
-        {
-          Data: {
-            Group: {
-              Specification: { BuildingID: 1 },
-              State: { ...CLASSIC_GROUP_STATE, ...options.classicGroupState },
-            },
-          },
-        },
-        options.classicGroupStatus,
-      )
     }
     case '/Mitsubishi.Wifi.Client/Group/SetAta': {
       return toJson(
@@ -525,6 +588,19 @@ const untilAnswered = async (
   signal.throwIfAborted()
 }
 
+// The request a call of `fetch` makes, its signal being the one the call
+// was given, which is what `fetch` listens to. The signal a Request makes
+// of its own follows that one through a weak reference: with nothing else
+// holding the request, Node collected both while the answer was awaited,
+// the request never heard that it was given up, and the call under test
+// waited for ever.
+const toRequest = (input: FetchInput, init?: RequestInit): Request => {
+  const request = new Request(input, init)
+  return Object.defineProperty(request, 'signal', {
+    value: init?.signal ?? request.signal,
+  })
+}
+
 /**
  * Replaces `fetch` with the MELCloud stand-in for the test that runs.
  * Requests to any other host are refused, loudly.
@@ -533,44 +609,41 @@ const untilAnswered = async (
  */
 export const stageWire = (options: WireOptions = {}): WireRequest[] => {
   const requests: WireRequest[] = []
-  vi.stubGlobal(
-    'fetch',
-    async (input: string | Request | URL, init?: RequestInit) => {
-      const request = new Request(input, init)
-      const url = new URL(request.url)
-      const { origin, pathname } = url
-      // As `fetch` does: a request whose signal has fired is not sent.
-      request.signal.throwIfAborted()
-      const body = readBody(await request.text())
-      requests.push({ body, method: request.method, path: pathname })
-      if (options.delayMs !== undefined) {
-        await untilAnswered(options.delayMs, request.signal)
-      }
-      if (
-        (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
-        (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
-      ) {
-        return untilAborted(request.signal)
-      }
-      if (origin === CLASSIC_ORIGIN) {
-        return answerClassic(
-          {
-            body,
-            contextKey: request.headers.get('X-MitsContextKey'),
-            path: pathname,
-          },
-          options,
-        )
-      }
-      if (origin === HOME_ORIGIN) {
-        return answerHome(pathname, request.method, options)
-      }
-      if (origin === HOME_AUTH_ORIGIN || origin === COGNITO_ORIGIN) {
-        return answerHomeSignIn(url, request.method, options)
-      }
-      throw new TypeError(`Unexpected request to ${origin}`)
-    },
-  )
+  vi.stubGlobal('fetch', async (input: FetchInput, init?: RequestInit) => {
+    const request = toRequest(input, init)
+    const url = new URL(request.url)
+    const { origin, pathname } = url
+    // As `fetch` does: a request whose signal has fired is not sent.
+    request.signal.throwIfAborted()
+    const body = readBody(await request.text())
+    requests.push({ body, method: request.method, path: pathname })
+    if (options.delayMs !== undefined) {
+      await untilAnswered(options.delayMs, request.signal)
+    }
+    if (
+      (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
+      (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
+    ) {
+      return untilAborted(request.signal)
+    }
+    if (origin === CLASSIC_ORIGIN) {
+      return answerClassic(
+        {
+          body,
+          contextKey: request.headers.get('X-MitsContextKey'),
+          path: pathname,
+        },
+        options,
+      )
+    }
+    if (origin === HOME_ORIGIN) {
+      return answerHome(pathname, request.method, options)
+    }
+    if (origin === HOME_AUTH_ORIGIN || origin === COGNITO_ORIGIN) {
+      return answerHomeSignIn(url, request.method, options)
+    }
+    throw new TypeError(`Unexpected request to ${origin}`)
+  })
   return requests
 }
 
@@ -586,10 +659,8 @@ export const interceptWire = (
   ) => Promise<Response>,
 ): void => {
   const staged = globalThis.fetch
-  vi.stubGlobal(
-    'fetch',
-    async (input: string | Request | URL, init?: RequestInit) =>
-      answer(new Request(input, init), async () => staged(input, init)),
+  vi.stubGlobal('fetch', async (input: FetchInput, init?: RequestInit) =>
+    answer(toRequest(input, init), async () => staged(input, init)),
   )
 }
 

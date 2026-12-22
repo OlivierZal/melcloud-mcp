@@ -68,11 +68,12 @@ A tool call (`src/mcp.ts`) opens both MELCloud accounts
    one call at a time in the isolate. What a step changed in the session
    is written back at once.
 2. The tool reads or writes through the SDK's facades (`targets.ts`
-   resolves a zone id to an `AtaGroup`, `group.ts` reads and writes it,
-   `vocabulary.ts` translates names and wire numbers). A write is then
-   told to Homey, whatever came of it, when its address is set
-   (`src/homey.ts`, below): the notice leaves at once, and the runtime
-   lets it finish after the answer.
+   resolves a zone id to the `AtaGroup` a write goes to and to the units
+   a read is made of, `group.ts` reads and writes them, `vocabulary.ts`
+   translates names and wire numbers). A read asks MELCloud nothing more
+   than the listing. A write is then told to Homey, whatever came of it,
+   when its address is set (`src/homey.ts`, below): the notice leaves at
+   once, and the runtime lets it finish after the answer.
 3. `close()` disposes the clients and writes a session back only when the
    tool's own requests changed it since.
 
@@ -290,7 +291,14 @@ takes or its own budget lasts. Also left as it is: resuming before
 waiting, its fix, made three timing tests of the bursts fail in two full
 runs out of ten and in the CI, where waiting first fails none of ten, and
 a race in the opening is not shipped unexplained for a wait that only a
-burst over a failing listing meets.
+burst over a failing listing meets. Those three failures have their
+explanation since (2026-12-22), and it is the stand-in's, not the
+opening's: Node holds a `Request` weakly behind its signal, so one
+collected while its answer was awaited never heard that it was given up,
+and the call under test waited for ever. With the collector forced every
+5 ms, nine tests of the outage suite failed; the stand-in now listens to
+the signal it is given, as `fetch` does, and none does. The fix was not
+tried again.
 
 The fourth review found three ways around that design, each reproduced. A
 call whose budget ran out while it resumed still went to wait for whoever
@@ -358,6 +366,50 @@ value the SDK gains fails a test here. `silent` is left out of the fan
 speeds: a group never reads it and no unit takes it from a group write.
 A `null` field has no single value: the units disagree, or one holds a
 value the lists do not name.
+
+**A zone is read off its units, never off MELCloud's group.** The call
+has just listed every unit, and the SDK folds what a zone holds from them
+(the shared value, `null` where they differ), on both accounts. It does
+so for MELCloud Classic since 63.1.0, on what this connector found:
+MELCloud's own route for a group, `/Group/Get`, answers a failure for
+some buildings whose units it lists well (the owner's report,
+2026-12-22: a building out of reach while each of its units was read;
+reproduced through the tool, `server` for the building, a state for its
+one unit). The widget then had nothing to show. It was also one request
+more on every read. The units answered beside that state are the ones the
+SDK's own zone holds, which its group write reaches: a read and a write
+cover the same units, wherever the listing stands them. The first draft
+took them from the lines under the zone in the zone list, which leaves out
+a unit whose area MELCloud does not list (review, reproduced on a made-up
+listing).
+
+Each unit is answered too (`units`): its room temperature, which no group
+holds, its mode, whether it is on, and whether it talks to MELCloud
+(`reachable`). On MELCloud Classic that is the SDK's `isAvailable`, about
+a day of silence, dated by the listing itself (its `Offline` flag flaps on
+healthy units). On MELCloud Home it is the listing's own flag,
+`isConnected`: the SDK's rule there, a full day of it, counts from the
+first listing ITS client saw, and a client lives one call, so it never
+came true (review, reproduced over ninety days). That flag's `false` side
+is unproven, by the SDK's own account: should it flap, a widget shows a
+unit out of reach until its next read, no more. A unit out of reach keeps
+the last values MELCloud knew, and counts in the fold like the others, as
+in MELCloud's own group; which of them to believe is the reader's to say,
+and the widget leaves such a unit out of the room temperature it shows.
+
+A value the listing lacks is told as missing, never let through to the
+answer's schema, which would refuse the whole zone for one unit (review,
+reproduced): a room temperature that is no number reads `null`, a unit
+with no power value reads off. One case is left: a MELCloud Home unit
+listed with no room temperature reads 0, the SDK's reading of an absent
+setting, as in the Homey app. No listing was seen without it.
+
+**The answers are open objects.** A client may check an answer against the
+tools it listed before the last deployment, as the protocol recommends,
+and a schema closed on its fields then refuses one that gained a field.
+The three answers, and each unit, say that more fields may come
+(`z.looseObject`). The first field added, `units`, was added over closed
+schemas: whether Claude's client checks is not known.
 
 **A write is the SDK's group write, and nothing around it.** The
 owner's rule for MELCloud Classic (2026-11-23) holds here: one POST, its
@@ -531,7 +583,9 @@ of CPU opening the accounts (two listings validated by the SDK) and 5 to
 14 ms on a group read; the first call, which signs in, 320 to 450 ms.
 The free plan allows 10 ms per request. The same call takes about 250 ms
 of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
-signs in). The production bundle is 2.4 MiB, 499 KiB compressed.
+signs in). Those reads asked MELCloud for its group: since 2026-12-22
+none does (above), and a read is the opening alone. The production bundle
+is 2.4 MiB, 499 KiB compressed.
 
 **Verified by the first deployment (2026-12-21, the owner's, from `main`
 on melcloud-api 62.4.1).** The first deploy created the two KV
@@ -583,12 +637,13 @@ Two vitest projects (`vitest.config.ts`).
   the signal's own reason, and can fail a listing, stay silent, answer
   late (so that calls overlap, an answer given up meanwhile ending as
   `fetch` ends it), list a second house whose MELCloud Home ids hold
-  underscores, answer a building the SDK refuses, refuse a context key
-  that ended, or have its store fail, write slowly or leave one read
-  unanswered: what the outage suite (`tests/unit/outages.test.ts`)
-  stands on. A test can also answer ahead of it (`interceptWire`): one
-  request held back until the test lets it go, refused, or never
-  answered.
+  underscores, answer a building the SDK refuses, list a house with a
+  floor and areas, hold a unit gone silent or one listed without its
+  values, refuse a context key that ended, or have its store fail, write
+  slowly or leave one read unanswered: what the outage suite
+  (`tests/unit/outages.test.ts`) stands on. A test can also answer ahead
+  of it (`interceptWire`): one request held back until the test lets it
+  go, refused, or never answered.
 - `worker` runs inside workerd, the runtime the connector is deployed
   on: the OAuth flow end to end (registration, consent, a stand-in for
   GitHub, the token, then the tools), MELCloud Home's sign-in hop by
@@ -654,7 +709,12 @@ melcloud-api 63.0.0 and the fourth's fix; eight findings, none high on
 the connector as deployed) is where the SDK's renewal pause and refusal
 rule come from, with the pause left to a sign-in alone here. Two low
 findings are left as they are, each with its reason (the place of a slow
-call and the wait on arrival, above).
+call and the wait on arrival, above). The sixth one (2026-12-22, one
+reader, on the zone read off its units; six findings, none high) is where
+MELCloud Home's flag, the units taken from the SDK's zone, the values told
+as missing, the open answers and the house with floors of the stand-in
+come from. What it could not break: 42 zone ids over nine states of the
+accounts, resolved, read and written as before.
 
 ## Tooling boundary (@olivierzal/configs)
 

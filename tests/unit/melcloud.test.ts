@@ -24,6 +24,34 @@ import {
 
 const HOUSE = 'mergedBuildings_1_building-1'
 
+// The three air-to-air units of the stand-in, as a read tells them.
+const BUREAU = {
+  name: 'Bureau',
+  operationMode: 'cool',
+  power: false,
+  reachable: true,
+  roomTemperature: 19.5,
+  zoneId: 'devices_12',
+}
+
+const CHAMBRE = {
+  name: 'Chambre',
+  operationMode: 'heat',
+  power: true,
+  reachable: true,
+  roomTemperature: 20,
+  zoneId: 'homeDevices_unit-1',
+}
+
+const SALON = {
+  name: 'Salon',
+  operationMode: 'heat',
+  power: true,
+  reachable: true,
+  roomTemperature: 22,
+  zoneId: 'devices_11',
+}
+
 const WRITE_PATHS = new Set([
   '/Mitsubishi.Wifi.Client/Group/SetAta',
   '/monitor/ataunit/unit-1',
@@ -139,8 +167,72 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
+      units: [SALON, BUREAU],
       zoneId: 'buildings_1',
     })
+  })
+
+  // MELCloud Classic answers its own route for a group with a failure on
+  // some buildings, whose units it lists well: a read asks it nothing
+  // beyond the listing the call opened with.
+  it('should read a zone off the listing alone', async () => {
+    const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
+    const sentBefore = requests.length
+
+    await readAtaGroup(melcloud, 'buildings_1')
+    await readAtaGroup(melcloud, 'homeBuildings_building-1')
+
+    expect(requests.slice(sentBefore)).toStrictEqual([])
+  })
+
+  it('should say which unit no longer talks to MELCloud, with the last it was known to hold', async () => {
+    const { melcloud } = await stage({ hasSilentUnit: true })
+
+    await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
+      units: [
+        SALON,
+        { ...BUREAU, reachable: false },
+        { ...CHAMBRE, reachable: false },
+      ],
+    })
+    await expect(readAtaGroup(melcloud, 'devices_12')).resolves.toMatchObject({
+      state: { operationMode: 'cool', power: false, setTemperature: 24 },
+      units: [{ ...BUREAU, reachable: false }],
+    })
+  })
+
+  // One unit MELCloud knows little of used to be able to take the whole
+  // zone down with it: the answer was refused by its own schema.
+  it('should read a zone over a unit listed without its temperature or its power', async () => {
+    const { melcloud } = await stage({ hasBlankUnit: true })
+
+    await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
+      memberModes: ['heat'],
+      state: { power: null },
+      units: [
+        { ...SALON, power: false, roomTemperature: null },
+        BUREAU,
+        CHAMBRE,
+      ],
+    })
+  })
+
+  // Wherever MELCloud stands them, and whatever it lists of the place: a
+  // read covers the units a write reaches.
+  it.each([
+    {
+      names: ['Cave', 'Grenier', 'Studio', 'Palier', 'Alcôve'],
+      zoneId: 'buildings_4',
+    },
+    { names: ['Palier', 'Alcôve'], zoneId: 'floors_5' },
+    { names: ['Studio'], zoneId: 'areas_1' },
+    { names: ['Alcôve'], zoneId: 'areas_2' },
+    { names: ['Cave'], zoneId: 'devices_41' },
+  ])('should read every unit under $zoneId', async ({ names, zoneId }) => {
+    const { melcloud } = await stage({ hasFloors: true })
+    const { units } = await readAtaGroup(melcloud, zoneId)
+
+    expect(units.map(({ name }) => name)).toStrictEqual(names)
   })
 
   it('should read a single unit of each account', async () => {
@@ -171,6 +263,7 @@ describe('the MELCloud accounts of a request', () => {
         vaneHorizontal: 'auto',
         vaneVertical: 'auto',
       },
+      units: [SALON, BUREAU, CHAMBRE],
       zoneId: HOUSE,
     })
   })

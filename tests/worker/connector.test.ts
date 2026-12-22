@@ -306,6 +306,26 @@ describe('the connector on its runtime', () => {
     ])
   })
 
+  // A client may check an answer against the tools it listed before the
+  // last deployment: a schema closed on its fields would then refuse one
+  // that gained a field, and the widgets behind that client with it.
+  it('should announce answers that may gain a field', async () => {
+    const { accessToken } = await connect()
+
+    const { tools } = await call(accessToken, 'tools/list')
+
+    // Not a partial match, which takes `false` for `{}`.
+    const answer: { readonly outputSchema: unknown } = {
+      outputSchema: expect.objectContaining({ additionalProperties: {} }),
+    }
+
+    expect(tools).toStrictEqual([
+      expect.objectContaining(answer),
+      expect.objectContaining(answer),
+      expect.objectContaining(answer),
+    ])
+  })
+
   it('should read a zone and the zone list in one call, on the real SDK', async () => {
     const { accessToken } = await connect()
 

@@ -1,8 +1,10 @@
 import {
   type AtaGroup,
   type ClassicBuildingZone,
+  type ClassicDeviceAtaFacade,
   type ClassicFacadeManager,
   type HomeBuildingZone,
+  type HomeDeviceAtaFacade,
   type HomeDeviceZone,
   type HomeFacadeManager,
   ClassicDeviceType,
@@ -36,9 +38,23 @@ export const ACCOUNT_STATUSES = [
 ] as const
 
 /**
+ * What a zone id stands for: the group a write goes to whole, and the
+ * units that write reaches, whose listed values are what a read answers.
+ */
+interface AtaZone {
+  readonly group: AtaGroup
+  readonly units: readonly AtaUnitFacade[]
+}
+
+/**
  * Where an account stands for this request.
  */
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
+
+/**
+ * An air-to-air unit, on either account.
+ */
+export type AtaUnitFacade = ClassicDeviceAtaFacade | HomeDeviceAtaFacade
 
 /**
  * What the two accounts give the connector for a request: where each
@@ -125,22 +141,62 @@ export const listAtaZones = (managers: Managers): ZoneEntry[] =>
   listZones(getClassicBuildings(managers), getHomeZones(managers))
 
 /**
- * The one group of a house both accounts list: a read folds both, a write
- * goes to both at once, each account's failure named after it.
- * @param classic - The group of the house's MELCloud Classic building.
- * @param home - The group of its MELCloud Home building.
- * @returns The house's group, or `null` when either half is missing.
+ * The one zone of a house both accounts list: a write goes to both at
+ * once, each account's failure named after it, and a read covers the units
+ * of both.
+ * @param classic - The house's MELCloud Classic building.
+ * @param home - Its MELCloud Home building.
+ * @returns The house, or `null` when either half is missing.
  */
-export const combineAccountGroups = (
-  classic: AtaGroup | null,
-  home: AtaGroup | null,
-): AtaGroup | null =>
+export const combineAccountZones = (
+  classic: AtaZone | null,
+  home: AtaZone | null,
+): AtaZone | null =>
   classic === null || home === null
     ? null
-    : combineAtaGroups([
-        withAccountOnFailure(classic, 'classic'),
-        withAccountOnFailure(home, 'home'),
-      ])
+    : {
+        group: combineAtaGroups([
+          withAccountOnFailure(classic.group, 'classic'),
+          withAccountOnFailure(home.group, 'home'),
+        ]),
+        units: [...classic.units, ...home.units],
+      }
+
+const toClassicUnit = (
+  classic: ClassicFacadeManager,
+  id: number,
+): ClassicDeviceAtaFacade | null => {
+  const facade = classic.getById('devices', id)
+  return facade !== null && isClassicAtaFacade(facade) ? facade : null
+}
+
+const toHomeUnit = (
+  home: HomeFacadeManager,
+  id: string,
+): HomeDeviceAtaFacade | null => {
+  const facade = home.getById(id)
+  return facade !== null && isHomeAtaFacade(facade) ? facade : null
+}
+
+// A building, a floor or an area: the units are the zone's own, which a
+// group write reaches, wherever the listing stands them under it.
+const toZone = <TId>(
+  zone:
+    (AtaGroup & { readonly devices: readonly { readonly id: TId }[] }) | null,
+  toUnit: (id: TId) => AtaUnitFacade | null,
+): AtaZone | null =>
+  zone === null
+    ? null
+    : {
+        group: zone,
+        units: zone.devices
+          .map(({ id }) => toUnit(id))
+          .filter((unit) => unit !== null),
+      }
+
+// A unit alone is the group of itself.
+const toUnitZone = (unit: AtaUnitFacade | null): AtaZone | null =>
+  unit === null ? null : { group: unit, units: [unit] }
 
 // The manager of the account a zone is served by, or `null` for an account
 // the connector holds no credentials for: none of its zones is one here,
@@ -165,7 +221,7 @@ const toServing = <TManager>(
 const resolveMergedBuilding = (
   { accounts, classic, home }: Managers,
   zoneId: string,
-): AtaGroup | null => {
+): AtaZone | null => {
   if (
     accounts.classic === 'not_configured' ||
     accounts.home === 'not_configured'
@@ -184,50 +240,67 @@ const resolveMergedBuilding = (
   ]).find((candidate) => toMergedValue(candidate) === zoneId)
   return pair === undefined
     ? null
-    : combineAccountGroups(
-        classic.getById('buildings', pair.classic.id),
-        home.getBuilding(pair.home.id),
+    : combineAccountZones(
+        toZone(classic.getById('buildings', pair.classic.id), (id) =>
+          toClassicUnit(classic, id),
+        ),
+        toZone(home.getBuilding(pair.home.id), (id) => toHomeUnit(home, id)),
       )
 }
 
 const resolveHomeBuilding = (
   managers: Managers,
   zoneId: string,
-): AtaGroup | null =>
-  toServing(managers.home, managers, { account: 'home', zoneId })?.getBuilding(
-    getHomeBuildingId(zoneId),
-  ) ?? null
+): AtaZone | null => {
+  const home = toServing(managers.home, managers, { account: 'home', zoneId })
+  return home === null
+    ? null
+    : toZone(home.getBuilding(getHomeBuildingId(zoneId)), (id) =>
+        toHomeUnit(home, id),
+      )
+}
 
 const resolveHomeDevice = (
   managers: Managers,
   zoneId: string,
-): AtaGroup | null => {
-  const facade =
-    toServing(managers.home, managers, { account: 'home', zoneId })?.getById(
-      getHomeDeviceId(zoneId),
-    ) ?? null
-  return facade !== null && isHomeAtaFacade(facade) ? facade : null
+): AtaZone | null => {
+  const home = toServing(managers.home, managers, { account: 'home', zoneId })
+  return home === null
+    ? null
+    : toUnitZone(toHomeUnit(home, getHomeDeviceId(zoneId)))
 }
 
 // The SDK's lookup takes the kind of a Classic zone as a literal, hence
-// one entry per kind; a unit is a group only when it is air-to-air.
+// one entry per kind; a unit is a zone only when it is air-to-air.
 const CLASSIC_RESOLVERS: ReadonlyMap<
   string,
-  (classic: ClassicFacadeManager, id: number) => AtaGroup | null
+  (classic: ClassicFacadeManager, id: number) => AtaZone | null
 > = new Map([
-  ['areas', (classic, id): AtaGroup | null => classic.getById('areas', id)],
+  [
+    'areas',
+    (classic, id): AtaZone | null =>
+      toZone(classic.getById('areas', id), (unitId) =>
+        toClassicUnit(classic, unitId),
+      ),
+  ],
   [
     'buildings',
-    (classic, id): AtaGroup | null => classic.getById('buildings', id),
+    (classic, id): AtaZone | null =>
+      toZone(classic.getById('buildings', id), (unitId) =>
+        toClassicUnit(classic, unitId),
+      ),
   ],
   [
     'devices',
-    (classic, id): AtaGroup | null => {
-      const facade = classic.getById('devices', id)
-      return facade !== null && isClassicAtaFacade(facade) ? facade : null
-    },
+    (classic, id): AtaZone | null => toUnitZone(toClassicUnit(classic, id)),
   ],
-  ['floors', (classic, id): AtaGroup | null => classic.getById('floors', id)],
+  [
+    'floors',
+    (classic, id): AtaZone | null =>
+      toZone(classic.getById('floors', id), (unitId) =>
+        toClassicUnit(classic, unitId),
+      ),
+  ],
 ])
 
 // A Classic zone id is its kind, an underscore, its number, spelled as the
@@ -236,7 +309,7 @@ const CLASSIC_RESOLVERS: ReadonlyMap<
 const resolveClassicZone = (
   managers: Managers,
   zoneId: string,
-): AtaGroup | null => {
+): AtaZone | null => {
   const separator = zoneId.indexOf('_')
   const resolve = CLASSIC_RESOLVERS.get(zoneId.slice(0, Math.max(separator, 0)))
   const spelling = zoneId.slice(separator + 1)
@@ -260,42 +333,40 @@ const resolveClassicZone = (
 // is told by its prefix, never by splitting.
 const PREFIXED_RESOLVERS: readonly (readonly [
   (zoneId: string) => boolean,
-  (managers: Managers, zoneId: string) => AtaGroup | null,
+  (managers: Managers, zoneId: string) => AtaZone | null,
 ])[] = [
   [isMergedBuildingValue, resolveMergedBuilding],
   [isHomeBuildingValue, resolveHomeBuilding],
   [isHomeDeviceValue, resolveHomeDevice],
 ]
 
-const resolveGroup = (managers: Managers, zoneId: string): AtaGroup | null => {
+const resolveZone = (managers: Managers, zoneId: string): AtaZone | null => {
   const [, resolve = resolveClassicZone] =
     PREFIXED_RESOLVERS.find(([isAddressed]) => isAddressed(zoneId)) ?? []
   return resolve(managers, zoneId)
 }
 
 /**
- * The group of air-to-air units a zone id stands for. Only an id the zone
- * list gives is one: another spelling of a number, or a zone MELCloud
- * knows that holds no air-to-air unit, names nothing here.
+ * What a zone id stands for: a group of air-to-air units, and each of
+ * them. Only an id the zone list gives is one: another spelling of a
+ * number, or a zone MELCloud knows that holds no air-to-air unit, names
+ * nothing here.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
- * @returns The group to read or to write.
+ * @returns The group to write, and the units to read.
  * @throws An {@link AccountNotSignedInError} when an account the id is
  * served by is configured and not signed in: the zone may well exist.
  * @throws A {@link ZoneNotFoundError} when the id names no zone the
  * accounts list now, is no zone id, or is one of an account the connector
  * holds no credentials for.
  */
-export const resolveAtaGroup = (
-  managers: Managers,
-  zoneId: string,
-): AtaGroup => {
-  const group = resolveGroup(managers, zoneId)
+export const resolveAtaZone = (managers: Managers, zoneId: string): AtaZone => {
+  const zone = resolveZone(managers, zoneId)
   if (
-    group === null ||
+    zone === null ||
     listAtaZones(managers).every(({ id }) => id !== zoneId)
   ) {
     throw new ZoneNotFoundError(zoneId)
   }
-  return group
+  return zone
 }
