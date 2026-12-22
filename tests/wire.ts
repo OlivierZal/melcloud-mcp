@@ -417,6 +417,9 @@ interface ClassicRequest {
   readonly path: string
 }
 
+// What `fetch` is asked for.
+type FetchInput = string | Request | URL
+
 const readBody = (body: unknown): unknown => {
   if (typeof body !== 'string') {
     return null
@@ -591,10 +594,7 @@ const untilAnswered = async (
 // holding the request, Node collected both while the answer was awaited,
 // the request never heard that it was given up, and the call under test
 // waited for ever.
-const toRequest = (
-  input: string | Request | URL,
-  init?: RequestInit,
-): Request => {
+const toRequest = (input: FetchInput, init?: RequestInit): Request => {
   const request = new Request(input, init)
   return Object.defineProperty(request, 'signal', {
     value: init?.signal ?? request.signal,
@@ -609,44 +609,41 @@ const toRequest = (
  */
 export const stageWire = (options: WireOptions = {}): WireRequest[] => {
   const requests: WireRequest[] = []
-  vi.stubGlobal(
-    'fetch',
-    async (input: string | Request | URL, init?: RequestInit) => {
-      const request = toRequest(input, init)
-      const url = new URL(request.url)
-      const { origin, pathname } = url
-      // As `fetch` does: a request whose signal has fired is not sent.
-      request.signal.throwIfAborted()
-      const body = readBody(await request.text())
-      requests.push({ body, method: request.method, path: pathname })
-      if (options.delayMs !== undefined) {
-        await untilAnswered(options.delayMs, request.signal)
-      }
-      if (
-        (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
-        (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
-      ) {
-        return untilAborted(request.signal)
-      }
-      if (origin === CLASSIC_ORIGIN) {
-        return answerClassic(
-          {
-            body,
-            contextKey: request.headers.get('X-MitsContextKey'),
-            path: pathname,
-          },
-          options,
-        )
-      }
-      if (origin === HOME_ORIGIN) {
-        return answerHome(pathname, request.method, options)
-      }
-      if (origin === HOME_AUTH_ORIGIN || origin === COGNITO_ORIGIN) {
-        return answerHomeSignIn(url, request.method, options)
-      }
-      throw new TypeError(`Unexpected request to ${origin}`)
-    },
-  )
+  vi.stubGlobal('fetch', async (input: FetchInput, init?: RequestInit) => {
+    const request = toRequest(input, init)
+    const url = new URL(request.url)
+    const { origin, pathname } = url
+    // As `fetch` does: a request whose signal has fired is not sent.
+    request.signal.throwIfAborted()
+    const body = readBody(await request.text())
+    requests.push({ body, method: request.method, path: pathname })
+    if (options.delayMs !== undefined) {
+      await untilAnswered(options.delayMs, request.signal)
+    }
+    if (
+      (origin === HOME_ORIGIN && options.isHomeSilent === true) ||
+      (origin === CLASSIC_ORIGIN && options.isClassicSilent === true)
+    ) {
+      return untilAborted(request.signal)
+    }
+    if (origin === CLASSIC_ORIGIN) {
+      return answerClassic(
+        {
+          body,
+          contextKey: request.headers.get('X-MitsContextKey'),
+          path: pathname,
+        },
+        options,
+      )
+    }
+    if (origin === HOME_ORIGIN) {
+      return answerHome(pathname, request.method, options)
+    }
+    if (origin === HOME_AUTH_ORIGIN || origin === COGNITO_ORIGIN) {
+      return answerHomeSignIn(url, request.method, options)
+    }
+    throw new TypeError(`Unexpected request to ${origin}`)
+  })
   return requests
 }
 
@@ -662,10 +659,8 @@ export const interceptWire = (
   ) => Promise<Response>,
 ): void => {
   const staged = globalThis.fetch
-  vi.stubGlobal(
-    'fetch',
-    async (input: string | Request | URL, init?: RequestInit) =>
-      answer(toRequest(input, init), async () => staged(input, init)),
+  vi.stubGlobal('fetch', async (input: FetchInput, init?: RequestInit) =>
+    answer(toRequest(input, init), async () => staged(input, init)),
   )
 }
 
