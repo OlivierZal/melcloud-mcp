@@ -368,15 +368,15 @@ A `null` field has no single value: the units disagree, or one holds a
 value the lists do not name.
 
 **A zone is read off its units, never off MELCloud's group.** The call
-has just listed every unit, so what a zone holds is folded from them by
-the SDK's own rule (`combineAtaGroups`: the shared value, `null` where
-they differ), on both accounts, as MELCloud Home, which has no route for
-a group, was always read. MELCloud Classic has one, `/Group/Get`, and the
-connector used it: it answers a failure for some buildings whose units it
-lists well (the owner's report, 2026-12-22: a building out of reach while
-each of its units was read; reproduced through the tool, `server` for the
-building, a state for its one unit). The widget then had nothing to show.
-It was also one request more on every read. The units are the ones the
+has just listed every unit, and the SDK folds what a zone holds from them
+(the shared value, `null` where they differ), on both accounts. It does
+so for MELCloud Classic since 63.1.0, on what this connector found:
+MELCloud's own route for a group, `/Group/Get`, answers a failure for
+some buildings whose units it lists well (the owner's report,
+2026-12-22: a building out of reach while each of its units was read;
+reproduced through the tool, `server` for the building, a state for its
+one unit). The widget then had nothing to show. It was also one request
+more on every read. The units answered beside that state are the ones the
 SDK's own zone holds, which its group write reaches: a read and a write
 cover the same units, wherever the listing stands them. The first draft
 took them from the lines under the zone in the zone list, which leaves out

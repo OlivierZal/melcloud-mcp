@@ -1,8 +1,4 @@
-import {
-  combineAtaGroups,
-  getZoneId,
-  NoChangesError,
-} from '@olivierzal/melcloud-api'
+import { getZoneId, NoChangesError } from '@olivierzal/melcloud-api'
 
 import { toWriteFailure } from './failures.ts'
 import { type AtaUnitFacade, type Managers, resolveAtaZone } from './targets.ts'
@@ -64,7 +60,7 @@ interface AtaUnitReading {
 }
 
 /**
- * A unit could not be read off the listing.
+ * A zone could not be read off the listing.
  */
 export class MelcloudReadError extends Error {
   public override readonly name = 'MelcloudReadError'
@@ -75,7 +71,7 @@ export class MelcloudReadError extends Error {
    * @param options - What the error carries beyond its message.
    */
   public constructor(kind: string, options?: ErrorOptions) {
-    super(`A unit of the zone could not be read (${kind})`, options)
+    super(`The zone could not be read (${kind})`, options)
   }
 }
 
@@ -117,19 +113,17 @@ const toUnitReading = (facade: AtaUnitFacade): AtaUnitReading => {
 
 /**
  * Reads a zone off the units the call listed when it opened: MELCloud is
- * asked nothing more. Its own route for a group fails on some buildings
- * whose units it lists well.
+ * asked nothing more.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
  * @returns What the units hold together, and each of them.
- * @throws A {@link MelcloudReadError} when a unit cannot be read.
+ * @throws A {@link MelcloudReadError} when the zone cannot be read.
  */
 export const readAtaGroup = async (
   managers: Managers,
   zoneId: string,
 ): Promise<AtaGroupReading> => {
-  const { units } = resolveAtaZone(managers, zoneId)
-  const group = combineAtaGroups(units)
+  const { group, units } = resolveAtaZone(managers, zoneId)
   const result = await group.getGroup()
   if (!result.ok) {
     throw new MelcloudReadError(result.error.kind, { cause: result.error })

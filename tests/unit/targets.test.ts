@@ -272,7 +272,7 @@ describe('the zones of the two accounts', () => {
     },
   )
 
-  it('should say that a unit could not be read', async () => {
+  it('should say that a zone could not be read', async () => {
     const melcloud = await open({ homeBuildingName: 'Chalet' })
     for (const facade of resolveAtaZone(melcloud, 'devices_11').units) {
       vi.spyOn(facade, 'getGroup').mockResolvedValue({
@@ -281,7 +281,7 @@ describe('the zones of the two accounts', () => {
       })
     }
 
-    await expect(readAtaGroup(melcloud, 'buildings_1')).rejects.toThrow(
+    await expect(readAtaGroup(melcloud, 'devices_11')).rejects.toThrow(
       MelcloudReadError,
     )
   })
