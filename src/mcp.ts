@@ -37,6 +37,17 @@ const CALL_TIMEOUT_MS = 12_000
 
 const HALF_DEGREE = 0.5
 
+// What no one tool's description can say: the order the three go in, and
+// what holds for all of them. A client reads it once, when it initializes,
+// before any tool. A widget calls the tools itself and reads none of it.
+const INSTRUCTIONS = [
+  'These tools reach the air-to-air units of the MELCloud Classic and MELCloud Home accounts, by zone: a building, a floor, an area or a single unit.',
+  'Call list_ata_zones first: get_ata_group_state and update_ata_group_state take a zone id from its list and nothing else.',
+  'update_ata_group_state changes every unit of its zone at once (for a building, every unit of the house) and answers what was asked, not what the units hold: MELCloud takes a moment to apply a change, so a read made at once may still show the former values.',
+  'Temperatures are in degrees Celsius.',
+  'Every answer says where each account stands: a zone of an account that is signed_out is out of reach for now, not gone.',
+].join(' ')
+
 const accountsSchema = z
   .object({ classic: z.enum(ACCOUNT_STATUSES), home: z.enum(ACCOUNT_STATUSES) })
   .describe(
@@ -295,7 +306,8 @@ const registerUpdateTool = (
 
 /**
  * The connector's MCP server: three tools over the air-to-air groups of
- * the MELCloud accounts. A fresh server answers each request.
+ * the MELCloud accounts, and what a client is told of them when it
+ * initializes. A fresh server answers each request.
  * @param open - Opens both MELCloud accounts for one call.
  * @param onWriteSettled - Called once a write is over, whatever came of it,
  * before the tool answers.
@@ -305,11 +317,10 @@ export const createServer = (
   open: OpenMelcloud,
   onWriteSettled: OnWriteSettled,
 ): McpServer => {
-  const server = new McpServer({
-    name: 'melcloud',
-    title: 'MELCloud',
-    version: manifest.version,
-  })
+  const server = new McpServer(
+    { name: 'melcloud', title: 'MELCloud', version: manifest.version },
+    { instructions: INSTRUCTIONS },
+  )
   registerListTool(server, open)
   registerReadTool(server, open)
   registerUpdateTool(server, open, onWriteSettled)

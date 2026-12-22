@@ -766,6 +766,45 @@ describe('a sign-in that does not serve the account', () => {
     await expect(readStoredPause(store, 'home')).resolves.toBe(120)
   })
 
+  // The page the credentials are sent to may be one MELCloud Home cannot
+  // serve for now, which says nothing of the pair. Until melcloud-api
+  // 64.0.0 the SDK read a refusal there and left its fifteen minutes. It
+  // now leaves a minute under the same setting, or the two hours of a
+  // throttle, and the store carries either: the call that follows sends
+  // nothing, so an outage of that page costs one sign-in a minute at most,
+  // never one at each call.
+  it.each([
+    { pause: 1, status: 502 },
+    { pause: 1, status: 503 },
+    { pause: 1, status: 504 },
+    { pause: 120, status: 429 },
+  ])(
+    'should pause $pause min after a sign-in that ended on a page answered $status',
+    async ({ pause, status }) => {
+      const requests = stageWire({ homeSubmissionStatus: status })
+      const { store } = createMemoryStore()
+      const options = toTestOptions(store, { classic: null })
+
+      const first = await openThenClose(options)
+      const signIn = toPaths(requests)
+      const stored = await readStoredPause(store, 'home')
+      const second = await openThenClose(options)
+
+      expect({ first: first.home, second: second.home }).toStrictEqual({
+        first: 'signed_out',
+        second: 'signed_out',
+      })
+      expect(signIn).toStrictEqual([
+        HOME_SIGN_IN,
+        '/connect/authorize',
+        '/login',
+        '/login',
+      ])
+      expect(stored).toBe(pause)
+      expect(toPaths(requests)).toStrictEqual(signIn)
+    },
+  )
+
   // The pause answers a sign-in that was spent. A sign-in step that signed
   // in to nothing leaves none: a session nobody refused stands over a
   // listing answered with no word on it, the key of MELCloud Classic as
@@ -956,6 +995,34 @@ describe('what a call writes to the store', () => {
 
     expect(second.accounts.classic).toBe('signed_in')
     expect(writes).toStrictEqual(['melcloud:classic'])
+  })
+
+  // MELCloud Home says that a unit has lost its link, never since when:
+  // the SDK keeps that instant with the session (melcloud-api 63.2.0), and
+  // the store carries it like any setting. It costs one write when a unit
+  // loses its link and one when it finds it again, never one at each call.
+  it('should write a session when a unit loses its link or finds it again, and at no other call', async () => {
+    const { store, writes } = createMemoryStore()
+    const options = toTestOptions(store, { classic: null })
+    const callOver = async (hasSilentUnit: boolean): Promise<number> => {
+      stageWire({ hasSilentUnit })
+      await openThenClose(options)
+      return writes.length
+    }
+
+    const signedIn = await callOver(false)
+    const cutOff = await callOver(true)
+    const stillCutOff = await callOver(true)
+    const back = await callOver(false)
+    const stillBack = await callOver(false)
+
+    expect({ back, cutOff, signedIn, stillBack, stillCutOff }).toStrictEqual({
+      back: 3,
+      cutOff: 2,
+      signedIn: 1,
+      stillBack: 3,
+      stillCutOff: 2,
+    })
   })
 
   it('should store when a call ends the session it could not store when it opened', async () => {

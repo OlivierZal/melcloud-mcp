@@ -14,6 +14,11 @@
   // would stay reachable at its own address.
   "workers_dev": true,
   "preview_urls": false,
+  // A call was seen to take 139 ms of CPU at most, and the runtime allows
+  // thirty seconds of it: what a fault that runs away would cost at each
+  // call. Two seconds leave a call fourteen times what it takes. A limit
+  // needs the Workers Paid plan, as the connector does.
+  "limits": { "cpu_ms": 2000 },
   // No id: `wrangler deploy` creates each store at the first deploy and
   // finds it again at the next ones, so this file names nothing of the
   // account it is deployed to.

@@ -306,6 +306,34 @@ describe('the connector on its runtime', () => {
     ])
   })
 
+  // What no one tool's description can say, the order of the three and what
+  // holds for all of them, is told once, where a client reads it first. It
+  // names each tool the server lists: a tool renamed or added without it
+  // turns this red.
+  it('should tell a client how its tools go together, naming each of them', async () => {
+    const { accessToken } = await connect()
+
+    const { instructions } = z
+      .object({ instructions: z.string() })
+      .parse(
+        await call(accessToken, 'initialize', {
+          capabilities: {},
+          clientInfo: { name: 'a client', version: '1.0.0' },
+          protocolVersion: '2025-06-18',
+        }),
+      )
+    const { tools } = await call(accessToken, 'tools/list')
+    const names = z
+      .array(z.object({ name: z.string() }))
+      .parse(tools)
+      .map(({ name }) => name)
+
+    expect(names).toHaveLength(3)
+    expect(names.filter((name) => !instructions.includes(name))).toStrictEqual(
+      [],
+    )
+  })
+
   // A client checks an answer against the tools it listed before the last
   // deployment, and the schema it holds may be closed on its fields: what
   // it does not ask for must not reach it. Claude Code refused every read

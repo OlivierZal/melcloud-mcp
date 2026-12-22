@@ -31,8 +31,9 @@ export interface WireOptions {
    */
   readonly delayMs?: number
   /**
-   * "Salon", a MELCloud Classic unit, is listed with neither its room
-   * temperature nor whether it is on.
+   * A unit of each account is listed without some of its values: "Salon",
+   * on MELCloud Classic, with neither its room temperature nor whether it
+   * is on; "Chambre", on MELCloud Home, without its room temperature.
    */
   readonly hasBlankUnit?: boolean
   /**
@@ -54,6 +55,12 @@ export interface WireOptions {
   readonly homeBuildingName?: string
   readonly homeContextStatus?: number
   readonly homeSignInStatus?: number
+  /**
+   * The status of the page a MELCloud Home sign-in ends on once the
+   * credentials are sent: the hosted page cannot be served, and no code
+   * comes back.
+   */
+  readonly homeSubmissionStatus?: number
   readonly homeWriteStatus?: number
   readonly isClassicSilent?: boolean
   /**
@@ -301,8 +308,24 @@ const homeWaterCapabilities = {
   temperatureUnit: '',
 }
 
+// What MELCloud Home lists of an air-to-air unit heating at 21, in a room
+// at 20.
+const HOME_UNIT_SETTINGS = [
+  { name: 'Power', value: 'True' },
+  { name: 'OperationMode', value: 'Heat' },
+  { name: 'SetTemperature', value: '21' },
+  { name: 'SetFanSpeed', value: 'Auto' },
+  { name: 'VaneHorizontalDirection', value: 'Auto' },
+  { name: 'VaneVerticalDirection', value: 'Auto' },
+  { name: 'RoomTemperature', value: '20' },
+]
+
 // An air-to-air unit of MELCloud Home, heating at 21.
-const homeUnit = (id: string, name: string): Record<string, unknown> => ({
+const homeUnit = (
+  id: string,
+  name: string,
+  settings: readonly Readonly<Record<string, string>>[] = HOME_UNIT_SETTINGS,
+): Record<string, unknown> => ({
   capabilities: homeCapabilities,
   connectedInterfaceIdentifier: 'FE0000060403388D3DFFFE000000000000',
   connectedInterfaceType: 'fourthGenWifi',
@@ -317,15 +340,7 @@ const homeUnit = (id: string, name: string): Record<string, unknown> => ({
   rssi: -50,
   schedule: [],
   scheduleEnabled: false,
-  settings: [
-    { name: 'Power', value: 'True' },
-    { name: 'OperationMode', value: 'Heat' },
-    { name: 'SetTemperature', value: '21' },
-    { name: 'SetFanSpeed', value: 'Auto' },
-    { name: 'VaneHorizontalDirection', value: 'Auto' },
-    { name: 'VaneVerticalDirection', value: 'Auto' },
-    { name: 'RoomTemperature', value: '20' },
-  ],
+  settings,
   systemId: null,
   timeZone: 'Europe/Paris',
   unitSettings: null,
@@ -364,6 +379,7 @@ const HOME_CHALET = {
 // and the second house when the scenario lists it. A drifted building
 // answers no timezone: the SDK reads the identity and refuses the rest.
 const toHomeContext = ({
+  hasBlankUnit,
   hasSecondHouse,
   hasSilentUnit,
   homeBuildingName = 'Domicile',
@@ -373,7 +389,15 @@ const toHomeContext = ({
     {
       airToAirUnits: [
         {
-          ...homeUnit('unit-1', 'Chambre'),
+          ...homeUnit(
+            'unit-1',
+            'Chambre',
+            hasBlankUnit === true
+              ? HOME_UNIT_SETTINGS.filter(
+                  ({ name }) => name !== 'RoomTemperature',
+                )
+              : HOME_UNIT_SETTINGS,
+          ),
           isConnected: hasSilentUnit !== true,
         },
       ],
@@ -497,8 +521,17 @@ const toRedirect = (location: string): Response =>
     status: HTTP_FOUND,
   })
 
-const toPage = (html: string): Response =>
-  new Response(html, { headers: { 'Content-Type': 'text/html' } })
+const toPage = (html: string, status = HTTP_OK): Response =>
+  new Response(html, { headers: { 'Content-Type': 'text/html' }, status })
+
+// What the hosted login page answers the credentials with: the way on to
+// the code, or a page it could not serve.
+const answerHomeSubmission = ({
+  homeSubmissionStatus,
+}: WireOptions): Response =>
+  homeSubmissionStatus === undefined
+    ? toRedirect(`${HOME_AUTH_ORIGIN}/signin-oidc-meu?code=abc&state=xyz`)
+    : toPage('', homeSubmissionStatus)
 
 // MELCloud Home's sign-in, hop by hop: the pushed request, the redirect
 // to the hosted login page, its form, the credentials, the page that
@@ -510,7 +543,7 @@ const answerHomeSignIn = (
 ): Response => {
   if (origin === COGNITO_ORIGIN) {
     return method === 'POST'
-      ? toRedirect(`${HOME_AUTH_ORIGIN}/signin-oidc-meu?code=abc&state=xyz`)
+      ? answerHomeSubmission(options)
       : toPage(
           '<form action="/login?client_id=test&amp;state=abc" method="POST">' +
             '<input type="hidden" name="_csrf" value="csrf-token"/>' +
