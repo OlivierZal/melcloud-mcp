@@ -383,9 +383,9 @@ took them from the lines under the zone in the zone list, which leaves out
 a unit whose area MELCloud does not list (review, reproduced on a made-up
 listing).
 
-Each unit is answered too (`units`): its room temperature, which no group
-holds, its mode, whether it is on, and whether it talks to MELCloud
-(`reachable`). On MELCloud Classic that is the SDK's `isAvailable`, about
+Each unit is answered to who asks for it (`includeUnits`, then `units` in
+the answer): its room temperature, which no group holds, its mode,
+whether it is on, and whether it talks to MELCloud (`reachable`). On MELCloud Classic that is the SDK's `isAvailable`, about
 a day of silence, dated by the listing itself (its `Offline` flag flaps on
 healthy units). On MELCloud Home it is the listing's own flag,
 `isConnected`: the SDK's rule there, a full day of it, counts from the
