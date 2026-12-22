@@ -41,8 +41,9 @@ outside through one connector, so MELCloud is reached through this one.
   `npm run format:fix`.
 - `npm test` runs both suites; `npm run test:coverage` the Node suite
   with the coverage bar. Neither leaves the machine.
-- `npm run deploy` deploys. It is the owner's act (their Cloudflare
-  account, a public address): never run it without their go.
+- `npm run deploy` deploys. Run by hand it is the owner's act (their
+  Cloudflare account, a public address): never without their go. A merge
+  to `main` deploys as well (Process, below).
   `npm run deploy -- --dry-run --outdir <dir>` builds the production
   bundle and deploys nothing.
 - The family's scripts apply as they are:
@@ -460,23 +461,24 @@ Everything a client states about itself is escaped before it meets the
 page.
 
 **A deployment needs no file edited.** The repository is public and the
-same for everyone, so `wrangler.jsonc` names nothing of the account it
-is deployed to. Everything a deployment sets is a Worker secret, the two
+same for everyone, so `wrangler.jsonc` names nothing of the account it is
+deployed to. Everything a deployment sets is a Worker secret, the two
 values that are not confidential included (`MCP_RESOURCE`,
 `ALLOWED_GITHUB_USER_ID`): `secrets.required` lists them, so a deploy is
 refused while one is missing and their types are generated. The two KV
-bindings carry no id: wrangler creates each namespace at the first
-deploy and finds it again afterwards (its automatic provisioning, on by
-default in 4.173). Read in wrangler and NOT run here, a deploy being the
-owner's. One thing wrangler does on its own (second review, read in
-4.173.1, `writeProvisionedIdsToConfig`): after a first deploy from a
-terminal it writes the two ids INTO `wrangler.jsonc`, re-indented, which
-it skips in CI or without a TTY. No flag turns it off for a deploy. The
-change is the deployer's to keep or to discard, later deploys finding
-the stores either way, and the README says so rather than promise a
-file nobody touches. A Worker deleted without its two namespaces leaves
-them behind, and a fresh deploy then stops on names that exist: the
-README's teardown names them.
+bindings carry no id: wrangler creates each namespace at the first deploy
+and finds it again afterwards (its automatic provisioning, on by default
+in 4.173). Seen since on the deployed Worker: the build Cloudflare ran on
+2026-12-22, from the committed file, kept the two stores the first
+deployment had created. One thing wrangler does on its own (second
+review, read in 4.173.1, `writeProvisionedIdsToConfig`): after a first
+deploy from a terminal it writes the two ids INTO `wrangler.jsonc`,
+re-indented, which it skips in CI or without a TTY. No flag turns it off
+for a deploy. The change is the deployer's to keep or to discard, later
+deploys finding the stores either way, and the README says so rather than
+promise a file nobody touches. A Worker deleted without its two
+namespaces leaves them behind, and a fresh deploy then stops on names
+that exist: the README's teardown names them.
 
 **One address.** Left unstated, wrangler turns on a preview address for
 every version uploaded (`preview_urls`, a warning at the first deploy),
@@ -546,7 +548,9 @@ this host for its three endpoints with PKCE (`S256`), and `/mcp` without
 a token answers `401` with its `resource_metadata` pointer. Claude added
 the connector, its GitHub sign-in went through, and a widget used the
 three tools, a write included. Read from outside with no credential, and
-from the owner's report.
+from the owner's report. The first deployment built by Cloudflare
+(2026-12-22, `main` at 5022251) went live the same way: same stores, the
+ten secrets kept, the three answers above unchanged.
 
 **Not verified yet:** the CPU time on Workers itself (Workers Logs shows
 it per invocation); MELCloud Home's sign-in from Cloudflare's addresses
@@ -709,7 +713,28 @@ it brings.
 Public repository, `OlivierZal/melcloud-mcp`, with the family's process:
 Conventional Commits PR titles (the squash commit IS the title), suites
 green before push, review before merge, docs updated in the same pull
-request. Deploying is the owner's act and no workflow does it.
+request.
+
+**A merge to `main` is a deployment**, since 2026-12-22 and on the
+owner's decision. Cloudflare's Workers Builds is connected to the
+repository: at each push to `main` it runs `npm ci`, then
+`npm run deploy`. Dependabot's auto-merged updates go live the same way,
+with nobody watching, so the required checks are the last word before
+production, and a fault they miss is undone by a revert, merged, or by
+the dashboard's rollback. Its own check, `Workers Builds: melcloud-mcp`,
+reports after the merge and is not a required one.
+
+Its settings are in the owner's dashboard and in no file: the build
+secret `NODE_AUTH_TOKEN`, a classic GitHub token with `read:packages`
+alone, for the packages of the family (GitHub Packages serves none
+without a token: `npm ci` ends in `E401`, and every build failed until it
+was there); the deploy command `npm run deploy`, the default one leaving
+the environment unsaid; preview builds off, a preview being given none of
+the Worker's settings while the CI judges every pull request. The token
+has no expiration date (the owner's choice, 2026-12-22: it reads packages
+and does nothing else), and GitHub removes one that has not served for a
+year. So a build that fails at the install on an unchanged lock is the
+token, first. The connector already live is not concerned.
 
 Seven workflows are stubs over the family's reusables in
 OlivierZal/configs, pinned `@<sha> # vX.Y.Z` at the version of the
@@ -728,13 +753,13 @@ with the siblings' seven required checks (`ci / Check`,
 `zizmor / Zizmor`; `Test (Node latest)` stays out, a new Node release
 being free to break it) and Copilot's review of every pull request.
 
-Two more rules hold here first, and across the family since the same
-day (the owner's word): `main` can be neither force-pushed nor deleted.
-They matter most in this repository. A library of the family publishes a
+Two more rules hold here first, and across the family since the same day
+(the owner's word): `main` can be neither force-pushed nor deleted. They
+matter most in this repository. A library of the family publishes a
 version nobody can rewrite, and an app a store build; this one publishes
-nothing, and a deployment is `main` itself, cloned and deployed by its
-owner with their MELCloud credentials beside it. Its history is the
-released artifact, so it gets the guarantee a registry gives the others.
+nothing, and a deployment is `main` itself, built at each push with the
+owner's MELCloud credentials beside it. Its history is the released
+artifact, so it gets the guarantee a registry gives the others.
 
 What hangs on the three secrets only the owner can set is wired since
 2026-12-21:
