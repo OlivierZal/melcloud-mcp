@@ -76,14 +76,16 @@ export class MelcloudReadError extends Error {
 }
 
 // The SDK hands a unit's values as MELCloud lists them: a temperature that
-// is missing is told as such, and never takes the whole zone with it.
-const toTemperature = (value: number): number | null =>
-  Number.isFinite(value) ? value : null
+// is missing is told as such, and never takes the whole zone with it. For
+// MELCloud Home the SDK says so itself (`null`, since 64.0.0); a value that
+// is no number, on either account, is told the same.
+const toTemperature = (value: number | null): number | null =>
+  value !== null && Number.isFinite(value) ? value : null
 
 // What each account says in its own way. A unit out of reach is one that
-// MELCloud Home lists disconnected, the SDK's own rule for that account
-// taking a client that outlives a call; on MELCloud Classic, one that has
-// been silent for about a day, the date being in the listing.
+// MELCloud Home lists disconnected, read as it is, where the SDK's own
+// rule for that account waits an hour on that flag; on MELCloud Classic,
+// one that has been silent for about a day, the date being in the listing.
 const toAccountReading = (
   facade: AtaUnitFacade,
 ): Pick<AtaUnitReading, 'reachable' | 'roomTemperature' | 'zoneId'> =>

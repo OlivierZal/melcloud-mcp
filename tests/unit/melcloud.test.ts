@@ -202,8 +202,10 @@ describe('the MELCloud accounts of a request', () => {
   })
 
   // One unit MELCloud knows little of used to be able to take the whole
-  // zone down with it: the answer was refused by its own schema.
-  it('should read a zone over a unit listed without its temperature or its power', async () => {
+  // zone down with it: the answer was refused by its own schema. On either
+  // account a room temperature the listing lacks is told as missing: a
+  // MELCloud Home one read 0, a temperature, until melcloud-api 64.0.0.
+  it('should read a zone over units listed without their temperature or their power', async () => {
     const { melcloud } = await stage({ hasBlankUnit: true })
 
     await expect(readAtaGroup(melcloud, HOUSE)).resolves.toMatchObject({
@@ -212,7 +214,7 @@ describe('the MELCloud accounts of a request', () => {
       units: [
         { ...SALON, power: false, roomTemperature: null },
         BUREAU,
-        CHAMBRE,
+        { ...CHAMBRE, roomTemperature: null },
       ],
     })
   })

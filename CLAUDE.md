@@ -320,6 +320,17 @@ made it sign in again on its own, outside the place. The credentials are
 the sign-in step's alone (`endSignIn`): that request now fails, and the
 next call signs in, in its turn.
 
+One pause is the SDK's alone, and changed with melcloud-api 64.0.0. The
+page MELCloud Home's credentials are sent to may be one it cannot serve
+for now (a 502, a 503, a 504), which says nothing of the pair. The SDK
+read a refusal there and left its fifteen minutes; it now leaves a
+minute, under the same setting, and for a 429 the two hours of a
+throttle. The store carries either, so the call that follows sends
+nothing: an outage of that page costs one sign-in a minute at most, for
+as long as calls come, where it cost one every fifteen minutes (both
+measured, against 63.1.0 and against 64.0.0, and the suite holds the
+second).
+
 Five calls at once sign in once, on a MELCloud that answers, refuses or
 does not answer, and so do four that hold a session MELCloud ended on its
 side: the suite holds each on Node, thirty-four mutants of the opening,
@@ -385,24 +396,36 @@ listing).
 
 Each unit is answered to who asks for it (`includeUnits`, then `units` in
 the answer): its room temperature, which no group holds, its mode,
-whether it is on, and whether it talks to MELCloud (`reachable`). On MELCloud Classic that is the SDK's `isAvailable`, about
-a day of silence, dated by the listing itself (its `Offline` flag flaps on
-healthy units). On MELCloud Home it is the listing's own flag,
-`isConnected`: the SDK's rule there, a full day of it, counts from the
-first listing ITS client saw, and a client lives one call, so it never
-came true (review, reproduced over ninety days). That flag's `false` side
-is unproven, by the SDK's own account: should it flap, a widget shows a
-unit out of reach until its next read, no more. A unit out of reach keeps
-the last values MELCloud knew, and counts in the fold like the others, as
-in MELCloud's own group; which of them to believe is the reader's to say,
+whether it is on, and whether it talks to MELCloud (`reachable`). On
+MELCloud Classic that is the SDK's `isAvailable`, about a day of silence,
+dated by the listing itself (its `Offline` flag flaps on healthy units).
+On MELCloud Home it is the listing's own flag, `isConnected`, read as it
+is. The SDK's rule there was that flag held for a full day, counted from
+the first listing ITS client saw, and a client lives one call, so it never
+came true (review, reproduced over ninety days). The SDK has changed
+since: it keeps when a unit lost its link with the session (63.2.0), a
+setting like another, which the store carries from call to call, and
+waits an hour, no longer a day (63.3.0). That costs the session one write
+when a unit loses its link and one when it finds it again, never one at
+each call (measured, and the suite holds it). Its rule may well hold here
+now, which was not tried: the tool stays on the flag, since whether a
+unit that has just lost its link reads out of reach at once or an hour
+later is the owner's to say, and no version's. The flag's `false` side
+has been seen since, by the SDK's account (63.3.0); whether a healthy
+unit ever reads it is not known. Should it flap, a widget shows a unit
+out of reach until its next read, no more. A unit out of reach keeps the
+last values MELCloud knew, and counts in the fold like the others, as in
+MELCloud's own group; which of them to believe is the reader's to say,
 and the widget leaves such a unit out of the room temperature it shows.
 
 A value the listing lacks is told as missing, never let through to the
 answer's schema, which would refuse the whole zone for one unit (review,
 reproduced): a room temperature that is no number reads `null`, a unit
-with no power value reads off. One case is left: a MELCloud Home unit
-listed with no room temperature reads 0, the SDK's reading of an absent
-setting, as in the Homey app. No listing was seen without it.
+with no power value reads off. One case was left until melcloud-api
+64.0.0: a MELCloud Home unit listed with no room temperature read 0, the
+SDK's reading of an absent setting, which is a temperature. The SDK now
+reads `null` there, and so does the tool (the suite holds it on a unit of
+each account). No listing was seen without that temperature.
 
 **The answers are open objects.** A client may check an answer against the
 tools it listed before the last deployment, as the protocol recommends,
@@ -415,6 +438,18 @@ and Claude Code refused every read within minutes of the deployment
 data must NOT have additional properties"). So a field added to an answer
 is ASKED FOR, like `includeZones` before it: `includeUnits`. Who does not
 ask gets the answer of before, key for key, which the suite holds.
+
+**The server says once how its tools go together.** The protocol lets a
+server hand its client instructions when it initializes, which Claude
+reads before any tool (`instructions`, `src/mcp.ts`). What belongs there
+is what no one tool's description can hold: that the zone list comes
+first and the two group tools take an id from it, that a change reaches
+every unit of its zone and answers what was asked, that MELCloud takes a
+moment to apply it, the unit of the temperatures, and that a zone of an
+account that is signed out is out of reach, not gone. It names each tool,
+and the suite holds that it does: one renamed or added without it turns a
+test red. It changes nothing for a widget, which calls the tools itself
+and reads none of it.
 
 **A write is the SDK's group write, and nothing around it.** The
 owner's rule for MELCloud Classic (2026-11-23) holds here: one POST, its
@@ -578,11 +613,11 @@ lines, and the connector's own, to `console.error` (Workers Logs) and
 drops the SDK's `log` lines. A line names a unit by type and id, never
 by a name a person typed. Known noise, measured 2026-12-21: the SDK
 reports a unit that stopped communicating once per client, and a client
-lives one call, so each call logs one line per silent unit (six on the
-owner's account that day). They are true, and left as they are.
+lives one call, so each call logs one line per silent unit. They are
+true, and left as they are.
 
 **The Workers Free plan does not hold a call.** Measured 2026-12-21 on
-the owner's two accounts (25 zones), read-only, under Node 22.23 on an
+the owner's two accounts, read-only, under Node 22.23 on an
 Apple-silicon laptop: a call that resumes its sessions spends 25 to 89 ms
 of CPU opening the accounts (two listings validated by the SDK) and 5 to
 14 ms on a group read; the first call, which signs in, 320 to 450 ms.
@@ -590,7 +625,24 @@ The free plan allows 10 ms per request. The same call takes about 250 ms
 of wall time to open and 130 to 420 ms per read (2 to 2.5 s when it
 signs in). Those reads asked MELCloud for its group: since 2026-12-22
 none does (above), and a read is the opening alone. The production bundle
-is 2.4 MiB, 499 KiB compressed.
+is 2.4 MiB, 504 KiB compressed.
+
+**A call's CPU time is bounded.** Measured on the deployed Worker
+(2026-12-22, Cloudflare's own count of every invocation since the first
+deployment, each account's sign-ins among them): a median of 27 ms,
+106 ms at the ninety-ninth percentile, 139 ms at most. That is the
+laptop's figure for a call that resumes its sessions, and no call came
+near what it measured for one that signs in. The runtime allows thirty
+seconds of CPU by default, which is what a fault that runs away would be
+billed at every call. `wrangler.jsonc` sets two seconds
+(`limits.cpu_ms`), fourteen times the most a call was seen to take.
+Cloudflare lets a call that passes the limit once in a while through and
+ends those that keep passing it (its error 1102): a widget then keeps
+what it last read. The limit needs the Workers Paid plan, which the
+connector needs anyway, and applies to a deployment alone, never under
+`npm run dev`. The subrequests are left at the plan's own limit: a
+MELCloud Home zone is written one request per unit, so a limit of the
+connector's would follow the size of a house.
 
 **Verified by the first deployment (2026-12-21, the owner's, from `main`
 on melcloud-api 62.4.1).** The first deploy created the two KV
@@ -611,8 +663,7 @@ from the owner's report. The first deployment built by Cloudflare
 (2026-12-22, `main` at 5022251) went live the same way: same stores, the
 ten secrets kept, the three answers above unchanged.
 
-**Not verified yet:** the CPU time on Workers itself (Workers Logs shows
-it per invocation); MELCloud Home's sign-in from Cloudflare's addresses
+**Not verified yet:** MELCloud Home's sign-in from Cloudflare's addresses
 (it runs on the runtime, in `tests/worker/home.test.ts`, against a
 stand-in: whether AWS Cognito treats those addresses differently is not
 known; if it refuses them the account reads `signed_out` and MELCloud
@@ -643,8 +694,10 @@ Two vitest projects (`vitest.config.ts`).
   late (so that calls overlap, an answer given up meanwhile ending as
   `fetch` ends it), list a second house whose MELCloud Home ids hold
   underscores, answer a building the SDK refuses, list a house with a
-  floor and areas, hold a unit gone silent or one listed without its
-  values, refuse a context key that ended, or have its store fail, write
+  floor and areas, hold a unit gone silent or one of each account listed
+  without some of its values, refuse a context key that ended, end a
+  MELCloud Home sign-in on a page it cannot serve, or have its store
+  fail, write
   slowly or leave one read unanswered: what the outage suite
   (`tests/unit/outages.test.ts`) stands on. A test can also answer ahead
   of it (`interceptWire`): one request held back until the test lets it
