@@ -594,10 +594,12 @@ const untilAnswered = async (
 const toRequest = (
   input: string | Request | URL,
   init?: RequestInit,
-): Request =>
-  Object.defineProperty(new Request(input, init), 'signal', {
-    value: init?.signal ?? new AbortController().signal,
+): Request => {
+  const request = new Request(input, init)
+  return Object.defineProperty(request, 'signal', {
+    value: init?.signal ?? request.signal,
   })
+}
 
 /**
  * Replaces `fetch` with the MELCloud stand-in for the test that runs.
