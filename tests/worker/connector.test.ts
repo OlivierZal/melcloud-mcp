@@ -363,8 +363,8 @@ describe('the connector on its runtime', () => {
     })
     await expect(read({ includeUnits: true })).resolves.toMatchObject({
       units: [
-        { name: 'Salon', reachable: true, roomTemperature: 22 },
         { name: 'Bureau', reachable: true, roomTemperature: 19.5 },
+        { name: 'Salon', reachable: true, roomTemperature: 22 },
       ],
     })
   })

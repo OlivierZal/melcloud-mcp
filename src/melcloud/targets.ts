@@ -11,6 +11,7 @@ import {
   combineAtaGroups,
   getHomeBuildingId,
   getHomeDeviceId,
+  getZoneId,
   HomeDeviceType,
   isClassicAtaFacade,
   isHomeAtaFacade,
@@ -131,6 +132,17 @@ const getHomeZones = ({
   home,
 }: Managers): (HomeBuildingZone | HomeDeviceZone)[] =>
   home?.getZones({ type: HomeDeviceType.Ata }) ?? []
+
+/**
+ * What the zone list calls a unit, which is there a zone of its own.
+ * @param unit - An air-to-air unit, on either account.
+ * @returns What its line in the list is found by, and the group tools
+ * take.
+ */
+export const getUnitZoneId = (unit: AtaUnitFacade): string =>
+  'isConnected' in unit
+    ? getZoneId(unit.id, 'homeDevices')
+    : getZoneId(unit.id, 'devices')
 
 /**
  * The zone list over the accounts that are signed in.
@@ -350,10 +362,15 @@ const resolveZone = (managers: Managers, zoneId: string): AtaZone | null => {
  * What a zone id stands for: a group of air-to-air units, and each of
  * them. Only an id the zone list gives is one: another spelling of a
  * number, or a zone MELCloud knows that holds no air-to-air unit, names
- * nothing here.
+ * nothing here. The units come in the order of that list, the one a
+ * picker shows, whichever account each is on: the SDK holds them in its
+ * registry's order, one account after the other. A unit the list has no
+ * line for, its area being one MELCloud does not list, comes after the
+ * others.
  * @param managers - Each account's facade manager, or `null`.
  * @param zoneId - A zone id as the zone list gives it.
- * @returns The group to write, and the units to read.
+ * @returns The group to write, and the units to read, in the order of the
+ * zone list.
  * @throws An {@link AccountNotSignedInError} when an account the id is
  * served by is configured and not signed in: the zone may well exist.
  * @throws A {@link ZoneNotFoundError} when the id names no zone the
@@ -362,11 +379,16 @@ const resolveZone = (managers: Managers, zoneId: string): AtaZone | null => {
  */
 export const resolveAtaZone = (managers: Managers, zoneId: string): AtaZone => {
   const zone = resolveZone(managers, zoneId)
-  if (
-    zone === null ||
-    listAtaZones(managers).every(({ id }) => id !== zoneId)
-  ) {
+  const lines = new Map(
+    listAtaZones(managers).map(({ id }, line) => [id, line]),
+  )
+  if (zone === null || !lines.has(zoneId)) {
     throw new ZoneNotFoundError(zoneId)
   }
-  return zone
+  const toLine = (unit: AtaUnitFacade): number =>
+    lines.get(getUnitZoneId(unit)) ?? lines.size
+  return {
+    ...zone,
+    units: zone.units.toSorted((unit, other) => toLine(unit) - toLine(other)),
+  }
 }
