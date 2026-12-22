@@ -731,8 +731,10 @@ without a token: `npm ci` ends in `E401`, and every build failed until it
 was there); the deploy command `npm run deploy`, the default one leaving
 the environment unsaid; preview builds off, a preview being given none of
 the Worker's settings while the CI judges every pull request. The token
-expires: a build that fails at the install on an unchanged lock is that,
-first. The connector already live is not concerned.
+has no expiration date (the owner's choice, 2026-12-22: it reads packages
+and does nothing else), and GitHub removes one that has not served for a
+year. So a build that fails at the install on an unchanged lock is the
+token, first. The connector already live is not concerned.
 
 Seven workflows are stubs over the family's reusables in
 OlivierZal/configs, pinned `@<sha> # vX.Y.Z` at the version of the

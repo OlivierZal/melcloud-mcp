@@ -131,9 +131,9 @@ of your own GitHub copy changes. In its dashboard, open the Worker, then
 - **Branch control**: `main`, with **Enable Preview Builds** unticked.
 
 Every change to `main` then goes live without you, the updates of its
-dependencies included. When the GitHub token expires, builds fail and the
-connector goes on running as it is: put a new token in its place, then
-retry the last build.
+dependencies included. Should the GitHub token expire or be deleted,
+builds fail and the connector goes on running as it is: put a new token in
+its place, then retry the last build.
 
 ## Connect it to Claude
 
