@@ -16,6 +16,7 @@ import {
   listAtaZones,
 } from './melcloud/targets.ts'
 import {
+  type OperationModeName,
   FAN_SPEEDS,
   HORIZONTAL_VANES,
   OPERATION_MODES,
@@ -99,19 +100,50 @@ const unitsSchema = z
   )
   .describe('Each unit of the zone, in the order of the zone list')
 
+// Whether a mode can cool, by the SDK's own set: the one reading both the
+// names below and the rule of a change go by.
+const canCool = (mode: OperationModeName): boolean =>
+  classicCoolModes.has(ClassicOperationMode[mode])
+
+// The modes that can cool, by name, in the order of the list.
+const COOL_MODE_NAMES = OPERATION_MODES.filter((mode) => canCool(mode)).join(
+  ', ',
+)
+
+// The two rules a change is refused for. Each text is the refusal's own
+// and the one the tool is read with, so the two cannot part.
+const AT_LEAST_ONE = 'Give at least one setting to change'
+const COOLING_FLOOR = `A mode that can cool takes ${String(ClassicTemperature.coolingMin)} °C or more`
+
+// Each setting says what it is where a caller fills it in. A rule of the
+// change is said there too: the schema a client lists carries no rule
+// that spans two fields, and a caller would learn it from a refusal.
 const updateFields = {
-  fanSpeed: z.enum(FAN_SPEEDS).optional(),
-  operationMode: z.enum(OPERATION_MODES).optional(),
-  power: z.boolean().optional(),
+  fanSpeed: z.enum(FAN_SPEEDS).optional().describe('The speed of the fan'),
+  operationMode: z
+    .enum(OPERATION_MODES)
+    .optional()
+    .describe(
+      `The mode the units are to run in. The modes that can cool: ${COOL_MODE_NAMES}`,
+    ),
+  power: z.boolean().optional().describe('Whether the units are to be on'),
   setTemperature: z
     .number()
     .min(ClassicTemperature.min)
     .max(ClassicTemperature.max)
     .multipleOf(HALF_DEGREE)
     .optional()
-    .describe('In degrees Celsius, on the half degree'),
-  vaneHorizontal: z.enum(HORIZONTAL_VANES).optional(),
-  vaneVertical: z.enum(VERTICAL_VANES).optional(),
+    .describe(
+      `The target temperature, in degrees Celsius, on the half degree, from ${String(ClassicTemperature.min)} to ${String(ClassicTemperature.max)}. ${COOLING_FLOOR}: a change that names one with a lower temperature is refused`,
+    ),
+  vaneHorizontal: z
+    .enum(HORIZONTAL_VANES)
+    .optional()
+    .describe('Where the air goes from side to side'),
+  vaneVertical: z
+    .enum(VERTICAL_VANES)
+    .optional()
+    .describe('Where the air goes between up and down'),
 }
 
 const zoneIdSchema = z.string().min(1).describe('A zone id from the zone list')
@@ -149,8 +181,6 @@ const readOutputSchema = z.looseObject({
   zones: zonesSchema.optional(),
 })
 
-const COOLING_FLOOR = `A mode that can cool takes ${String(ClassicTemperature.coolingMin)} °C or more`
-
 // A change names its zone and at least one setting. A mode that can cool,
 // when the change names one, raises the floor of the temperature it names
 // with it: the rule of the Homey widget, whose floor follows the mode the
@@ -163,13 +193,13 @@ const updateInputSchema = z
       Object.entries(input).some(
         ([key, value]) => key !== 'zoneId' && value !== undefined,
       ),
-    { error: 'Give at least one setting to change' },
+    { error: AT_LEAST_ONE },
   )
   .refine(
     ({ operationMode, setTemperature }) =>
       operationMode === undefined ||
       setTemperature === undefined ||
-      !classicCoolModes.has(ClassicOperationMode[operationMode]) ||
+      !canCool(operationMode) ||
       setTemperature >= ClassicTemperature.coolingMin,
     { error: COOLING_FLOOR, path: ['setTemperature'] },
   )
@@ -281,13 +311,12 @@ const registerUpdateTool = (
     'update_ata_group_state',
     {
       annotations: {
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
         readOnlyHint: false,
       },
-      description:
-        'Change settings of every air-to-air unit of a zone at once: power, operation mode, target temperature, fan speed, vane positions. Only the settings given are changed, and the answer repeats them: each unit holds them within its own limits, which a later read shows.',
+      description: `Change settings of every air-to-air unit of a zone at once: power, operation mode, target temperature, fan speed, vane positions. ${AT_LEAST_ONE}. Only the settings given are changed, and the answer repeats them: each unit holds them within its own limits, which a later read shows.`,
       inputSchema: updateInputSchema,
       outputSchema: updateOutputSchema,
       title: 'Update an air-to-air group',

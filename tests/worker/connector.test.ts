@@ -221,6 +221,27 @@ const answerSchema = z.object({
   result: z.record(z.string(), z.unknown()).optional(),
 })
 
+// What a client is told of a tool before it calls it: what the tool does,
+// and what each of its inputs is. The inputs are flat, one level of fields:
+// a nested one would have to be read here too.
+const inputsSchema = z.record(
+  z.string(),
+  z.object({ description: z.string().optional() }),
+)
+
+const listedToolSchema = z.object({
+  description: z.string(),
+  inputSchema: z.object({ properties: inputsSchema }),
+  name: z.string(),
+})
+
+// The hints a tool lists, every one of them: a hint added beside those a
+// test names is read too.
+const hintedToolSchema = z.object({
+  annotations: z.record(z.string(), z.unknown()),
+  name: z.string(),
+})
+
 // One JSON-RPC exchange with the MCP endpoint, whichever way it answers:
 // its result, or what it refused the request with.
 const exchange = async (
@@ -295,12 +316,19 @@ describe('the connector on its runtime', () => {
     const { accessToken } = await connect()
 
     const { tools } = await call(accessToken, 'tools/list')
+    const readHints = { openWorldHint: true, readOnlyHint: true }
 
-    expect(tools).toMatchObject([
-      { annotations: { readOnlyHint: true }, name: 'list_ata_zones' },
-      { annotations: { readOnlyHint: true }, name: 'get_ata_group_state' },
+    // Not a partial match, which lets through a hint nobody named.
+    expect(z.array(hintedToolSchema).parse(tools)).toStrictEqual([
+      { annotations: readHints, name: 'list_ata_zones' },
+      { annotations: readHints, name: 'get_ata_group_state' },
       {
-        annotations: { destructiveHint: false, readOnlyHint: false },
+        annotations: {
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
         name: 'update_ata_group_state',
       },
     ])
@@ -331,6 +359,39 @@ describe('the connector on its runtime', () => {
     expect(names).toHaveLength(3)
     expect(names.filter((name) => !instructions.includes(name))).toStrictEqual(
       [],
+    )
+  })
+
+  // What a caller reads of a tool is all it knows before it calls: each
+  // input says what it is, one added without a word turning this red, and
+  // the two rules a change is refused for are said there, the schema a
+  // client lists carrying none of them.
+  it('should say what each input is, and what a change is refused for', async () => {
+    const { accessToken } = await connect()
+
+    const { tools } = await call(accessToken, 'tools/list')
+    const listed = z.array(listedToolSchema).parse(tools)
+    const inputs = listed.flatMap(({ inputSchema: { properties }, name }) =>
+      Object.entries(properties).map(([input, { description = '' }]) => ({
+        description,
+        input: `${name}.${input}`,
+      })),
+    )
+    const said = new Map(
+      inputs.map(({ description, input }) => [input, description]),
+    )
+
+    expect(
+      inputs.filter(({ description }) => description.trim() === ''),
+    ).toStrictEqual([])
+    expect(
+      listed.find(({ name }) => name === 'update_ata_group_state')?.description,
+    ).toContain('at least one')
+    expect(said.get('update_ata_group_state.setTemperature')).toMatch(
+      /from 10 to 31\. .*16 °C or more: .* is refused$/v,
+    )
+    expect(said.get('update_ata_group_state.operationMode')).toMatch(
+      /: auto, cool, dry$/v,
     )
   })
 
@@ -516,11 +577,49 @@ describe('the connector on its runtime', () => {
       name: 'update_ata_group_state',
     })
 
-    expect(JSON.stringify(answer)).toContain('16')
+    expect(JSON.stringify(answer)).toContain(
+      'A mode that can cool takes 16 °C or more',
+    )
     expect(answer.result?.structuredContent).toBeUndefined()
     expect(
       requests.filter(({ path }) => path.endsWith('/SetAta')),
     ).toHaveLength(0)
+  })
+
+  it('should take a setpoint on that floor with a mode that can cool', async () => {
+    const { accessToken } = await connect()
+
+    const { structuredContent } = await call(accessToken, 'tools/call', {
+      arguments: {
+        operationMode: 'cool',
+        setTemperature: 16,
+        zoneId: 'buildings_1',
+      },
+      name: 'update_ata_group_state',
+    })
+
+    expect(structuredContent).toMatchObject({
+      requested: { operationMode: 'cool', setTemperature: 16 },
+    })
+  })
+
+  // The words of the refusal are the ones the tool is listed with.
+  it('should refuse a change that names no setting, nothing sent and Homey not told', async () => {
+    const { accessToken, notices, requests } = await connect()
+
+    const answer = await exchange(accessToken, 'tools/call', {
+      arguments: { zoneId: 'buildings_1' },
+      name: 'update_ata_group_state',
+    })
+
+    expect(JSON.stringify(answer)).toContain(
+      'Give at least one setting to change',
+    )
+    expect(answer.result?.structuredContent).toBeUndefined()
+    expect(
+      requests.filter(({ path }) => path.endsWith('/SetAta')),
+    ).toHaveLength(0)
+    expect(notices).toStrictEqual([])
   })
 
   it('should take that setpoint with a mode that only heats', async () => {
