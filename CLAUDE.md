@@ -933,17 +933,20 @@ would be exact at the merge that sets it and wrong from the next one on,
 Dependabot's included, which deploy without one. It would be exact the
 way a library's is only if a release deployed where a merge does: the
 decision of 2026-12-22 undone, a person between each of Dependabot's
-updates and production, and the deployment moved out of Workers Builds,
-which start on a push and on no tag (their documentation). The server
-reports the manifest's (`serverInfo`), which the protocol keeps for
-display and logs, no client being to act on it. Tagging the head `v0.1.0`
-for the badge's sake would turn that constant into a claim every later
-deployment belies. One reader could pin as a library's consumer does:
-whoever deploys a copy and means to hold it at a point of their choosing.
-The README has them follow `main`, and `SECURITY.md` supports its head
-alone. A first fork or issue from someone else, or a change they must act
-on, marked `!` in its title, is what would start releases: by hand then,
-as the siblings', the bump riding in the pull request that carries the
+updates and production, and a tag to deploy from, where Workers Builds
+build a branch, at a push or at a deploy hook's call (their
+documentation): a second branch moved at each release, or a workflow
+holding a Cloudflare token. The server reports the manifest's
+(`serverInfo`), which the protocol keeps for display and logs, no client
+being to act on it. Tagging the head `v0.1.0` for the badge's sake would
+turn that constant into a claim every later deployment belies. One reader
+could pin as a library's consumer does: whoever deploys a copy and means
+to hold it at a point of their choosing. The README names them no
+version: they deploy what they cloned, and the build it offers follows
+`main` of their copy; `SECURITY.md` supports the head of `main` alone. A
+first fork or issue from someone else, or a change they must act on,
+marked `!` in its title, is what would start releases: by hand then, as
+the siblings', the bump riding in the pull request that carries the
 change. Until then none is cut: the owner's call.
 
 What hangs on the three secrets only the owner can set is wired since
