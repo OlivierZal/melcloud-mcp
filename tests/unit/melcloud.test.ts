@@ -439,6 +439,28 @@ describe('the MELCloud accounts of a request', () => {
     ])
   })
 
+  // A Classic building, floor or area: ONE request for all its units, and a
+  // setpoint named alone held within the range they share, by the mode each
+  // is in.
+  it('should write a Classic zone within the limits its units share', async () => {
+    const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
+    const zoneId = 'buildings_1'
+    await writeAtaGroup(melcloud, { update: { operationMode: 'cool' }, zoneId })
+    const sentBefore = requests.length
+
+    await writeAtaGroup(melcloud, { update: { setTemperature: 12 }, zoneId })
+
+    expect(requests.slice(sentBefore)).toMatchObject([
+      {
+        body: {
+          Specification: { BuildingID: 1 },
+          State: { SetTemperature: 16 },
+        },
+        method: 'POST',
+      },
+    ])
+  })
+
   // MELCloud Classic took it: what follows a write follows this one too.
   it('should name the account of a merged house that did not take a change, the write over all the same', async () => {
     const { melcloud } = await stage({ homeWriteStatus: 500 })

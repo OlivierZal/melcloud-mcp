@@ -3,12 +3,12 @@ import {
   ClassicOperationMode,
   ClassicTemperature,
   classicCoolModes,
+  joinFailures,
 } from '@olivierzal/melcloud-api'
 import { z } from 'zod'
 
 import manifest from '../package.json' with { type: 'json' }
 import type { Melcloud } from './melcloud/clients.ts'
-import { getErrorMessage } from './melcloud/failures.ts'
 import { readAtaGroup, writeAtaGroup } from './melcloud/group.ts'
 import {
   ACCOUNT_NAMES,
@@ -225,18 +225,21 @@ const toResult = (output: ToolOutput): CallToolResult => ({
 const toFailure = (
   error: unknown,
   accounts?: Melcloud['accounts'],
-): CallToolResult => ({
-  content: [
-    {
-      text:
-        accounts === undefined
-          ? getErrorMessage(error)
-          : `${getErrorMessage(error)} (${ACCOUNT_NAMES.classic}: ${accounts.classic}, ${ACCOUNT_NAMES.home}: ${accounts.home})`,
-      type: 'text',
-    },
-  ],
-  isError: true,
-})
+): CallToolResult => {
+  const { message } = joinFailures(error)
+  return {
+    content: [
+      {
+        text:
+          accounts === undefined
+            ? message
+            : `${message} (${ACCOUNT_NAMES.classic}: ${accounts.classic}, ${ACCOUNT_NAMES.home}: ${accounts.home})`,
+        type: 'text',
+      },
+    ],
+    isError: true,
+  }
+}
 
 // Every tool opens the accounts, answers, and closes them whatever
 // happened: a session the SDK renewed is written back either way.
@@ -319,7 +322,7 @@ const registerUpdateTool = (
         openWorldHint: true,
         readOnlyHint: false,
       },
-      description: `Change settings of every air-to-air unit of a zone at once: power, operation mode, target temperature, fan speed, vane positions. ${AT_LEAST_ONE}. Only the settings given are changed, and the answer repeats them: each unit holds them within its own limits, which a later read shows.`,
+      description: `Change settings of every air-to-air unit of a zone at once: power, operation mode, target temperature, fan speed, vane positions. ${AT_LEAST_ONE}. Only the settings given are changed, and the answer repeats them: a later read shows what the units hold, each within its own limits.`,
       inputSchema: updateInputSchema,
       outputSchema: updateOutputSchema,
       title: 'Update an air-to-air group',

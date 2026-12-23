@@ -1,6 +1,5 @@
-import { NoChangesError } from '@olivierzal/melcloud-api'
+import { joinFailures, NoChangesError } from '@olivierzal/melcloud-api'
 
-import { toWriteFailure } from './failures.ts'
 import {
   type AtaUnitFacade,
   type Managers,
@@ -168,7 +167,7 @@ export const writeAtaGroup = async (
     await group.updateGroupState(toClassicGroupState(update))
   } catch (error) {
     if (!(error instanceof NoChangesError)) {
-      throw toWriteFailure(error)
+      throw joinFailures(error)
     }
   } finally {
     onSettled?.()
