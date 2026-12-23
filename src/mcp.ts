@@ -302,6 +302,9 @@ const registerReadTool = (server: McpServer, open: OpenMelcloud): void => {
   )
 }
 
+// The write says it is a plain one, not one that destroys: a client reads
+// that hint to ask before a call, and an iPhone asks a widget for a second
+// tap at each change by a tool that says it destroys, or says nothing.
 const registerUpdateTool = (
   server: McpServer,
   open: OpenMelcloud,
@@ -311,7 +314,7 @@ const registerUpdateTool = (
     'update_ata_group_state',
     {
       annotations: {
-        destructiveHint: true,
+        destructiveHint: false,
         idempotentHint: true,
         openWorldHint: true,
         readOnlyHint: false,

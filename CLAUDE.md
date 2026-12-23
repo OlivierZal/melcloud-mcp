@@ -519,29 +519,40 @@ MELCloud, which is outside the connector. The write says
 `idempotentHint`: the same change sent twice leaves the units where the
 first left them, and it is what lets Claude Code send again a call whose
 connection closed (its MCP page, read 2026-12-23). And the write says
-`destructiveHint: true`, on the owner's word (2026-12-23); it said
-`false` until then. The protocol keeps `false` for a tool that "performs
-only additive updates" (revision 2026-07-28), and a change writes over
-the settings a zone held. The protocol's own text does not say whether a
-setting written over counts; among the tools that set a device, what was
-read that day leans to `true` (twelve, against two `false` and three that
-say nothing). Anthropic's criteria for its directory ask `true` of a tool
-that modifies data (they bind a connector listed there, which this one is
-not). Home Assistant's source marks its own set-temperature tool
-destructive (its fan-mode tool too, on its development branch), by a
-default its developer documentation says covers a change to something
-that exists. The protocol's reference file server marks the tool that
-overwrites a file, and not the one that appends. Over the fifty update
-tools read, of every kind, there is no such lean (22 `true`, 18 `false`,
-10 that say nothing): GitHub's and Cloudflare's servers mark most of
-theirs `false`. A hint is the tool's, not a call's: this one can switch
-off every unit of a house. What `true` is documented to change in
-Claude's apps (Cowork's safety page, read 2026-12-23, which speaks of a
-tool its connector marks as destructive and names no hint): in Auto mode,
-a tool set to "Always allow" is still checked, or asked for. The Agent
-SDK documents one more, on a tool set to always ask. NOT known: what it
-changes for a widget's own calls, which no page read ties to the hint. A
-widget that starts asking before each change is where to look.
+`destructiveHint: false`, as it has since the first commit. `true` was
+weighed (2026-12-23) and left, on the owner's word, for what it would
+cost the widget this connector exists for. An iPhone reads a connector's
+hints, by the guide Claude builds a widget from (Anthropic's
+`iphone-widget-builder` skill, its text on connectors, read the same
+day): "The iPhone takes from the connector's own marks whether a tool
+reads, writes or destroys, and a tool with no mark counts as one that
+destroys." One "marked as a plain write goes through at the FIRST tap";
+the first call of the others "can send nothing" and be refused, the same
+call going through in the twenty seconds that follow. So under `true` a
+change made from the widget would take a second tap, every time, where
+the tap that sends is already the person's yes to settings they prepared.
+Not seen on a device, the write having never been deployed saying `true`.
+What stood for `true` is kept here, for the day the question comes back.
+The protocol keeps `false` for a tool that "performs only additive
+updates" (revision 2026-07-28), and a change writes over the settings a
+zone held. The protocol's own text does not say whether a setting written
+over counts; among the tools that set a device, what was read that day
+leans to `true` (twelve, against two `false` and three that say nothing).
+Anthropic's criteria for its directory ask `true` of a tool that modifies
+data (they bind a connector listed there, which this one is not). Home
+Assistant's source marks its own set-temperature tool destructive (its
+fan-mode tool too, on its development branch), by a default its developer
+documentation says covers a change to something that exists. The
+protocol's reference file server marks the tool that overwrites a file,
+and not the one that appends. Over the fifty update tools read, of every
+kind, there is no such lean (22 `true`, 18 `false`, 10 that say nothing):
+GitHub's and Cloudflare's servers mark most of theirs `false`. A hint is
+the tool's, not a call's: this one can switch off every unit of a house,
+which is what `true` would be for. What it is documented to change in
+Claude's apps besides (Cowork's safety page, read 2026-12-23, which
+speaks of a tool its connector marks as destructive and names no hint):
+in Auto mode, a tool set to "Always allow" is still checked, or asked
+for. The Agent SDK documents one more, on a tool set to always ask.
 
 **A write is the SDK's group write, and nothing around it.** The owner's
 rule for MELCloud Classic (2026-11-23) holds here: one POST, its answer

@@ -324,7 +324,7 @@ describe('the connector on its runtime', () => {
       { annotations: readHints, name: 'get_ata_group_state' },
       {
         annotations: {
-          destructiveHint: true,
+          destructiveHint: false,
           idempotentHint: true,
           openWorldHint: true,
           readOnlyHint: false,
