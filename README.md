@@ -28,10 +28,10 @@ setting reads as `null` when the zone has no single value for it,
 typically because its units do not agree.
 
 A change only touches the settings you name, and the answer repeats what
-was asked. Each unit applies it within its own limits (a unit that cools
-holds no setpoint under 16 °C), which the next read shows. A setpoint
-under 16 °C asked together with a mode that can cool (`auto`, `cool`,
-`dry`) is refused before anything is sent.
+was asked. A unit holds no setpoint outside its own limits (a unit that
+cools holds none under 16 °C), and a later read shows what the units
+hold. A setpoint under 16 °C asked together with a mode that can cool
+(`auto`, `cool`, `dry`) is refused before anything is sent.
 
 MELCloud Classic and MELCloud Home are both supported, together or
 alone. A house both accounts list under the same name appears once, as

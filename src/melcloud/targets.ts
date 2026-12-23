@@ -18,12 +18,11 @@ import {
   isHomeBuildingValue,
   isHomeDeviceValue,
   isMergedBuildingValue,
-  NoChangesError,
   pairSameNameBuildings,
   toMergedValue,
 } from '@olivierzal/melcloud-api'
 
-import { AccountNotSignedInError, labelFailure } from './failures.ts'
+import { AccountNotSignedInError } from './failures.ts'
 import { type ZoneEntry, listZones } from './zones.ts'
 
 /**
@@ -101,30 +100,6 @@ export const ACCOUNT_NAMES = {
   home: 'MELCloud Home',
 } as const
 
-// A merged house's write reaches two accounts, either of which can fail
-// alone: each one's failure names its account, so the message says which
-// one did not take the change. A no-change passes through untouched, for
-// `combineAtaGroups` to count as the success it is.
-const withAccountOnFailure = (
-  group: AtaGroup,
-  account: keyof typeof ACCOUNT_NAMES,
-): AtaGroup => ({
-  getGroup: async (): ReturnType<AtaGroup['getGroup']> => group.getGroup(),
-  getMemberOperationModes: (
-    options,
-  ): ReturnType<AtaGroup['getMemberOperationModes']> =>
-    group.getMemberOperationModes(options),
-  updateGroupState: async (state): Promise<void> => {
-    try {
-      await group.updateGroupState(state)
-    } catch (error) {
-      throw error instanceof NoChangesError
-        ? error
-        : labelFailure(error, ACCOUNT_NAMES[account])
-    }
-  },
-})
-
 const getClassicBuildings = ({ classic }: Managers): ClassicBuildingZone[] =>
   classic?.getBuildings({ type: ClassicDeviceType.Ata }) ?? []
 
@@ -167,10 +142,9 @@ export const combineAccountZones = (
   classic === null || home === null
     ? null
     : {
-        group: combineAtaGroups([
-          withAccountOnFailure(classic.group, 'classic'),
-          withAccountOnFailure(home.group, 'home'),
-        ]),
+        group: combineAtaGroups([classic.group, home.group], {
+          labels: [ACCOUNT_NAMES.classic, ACCOUNT_NAMES.home],
+        }),
         units: [...classic.units, ...home.units],
       }
 

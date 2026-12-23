@@ -1,11 +1,12 @@
-import { type AtaGroup, NoChangesError } from '@olivierzal/melcloud-api'
+import {
+  type AtaGroup,
+  joinFailures,
+  NoChangesError,
+} from '@olivierzal/melcloud-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openMelcloud } from '../../src/melcloud/clients.ts'
-import {
-  AccountNotSignedInError,
-  toWriteFailure,
-} from '../../src/melcloud/failures.ts'
+import { AccountNotSignedInError } from '../../src/melcloud/failures.ts'
 import {
   MelcloudReadError,
   readAtaGroup,
@@ -41,6 +42,7 @@ const toGroup = (failure?: Error): AtaGroup => ({
     return { ok: true, value: {} }
   },
   getMemberOperationModes: () => [],
+  getTemperatureRange: () => null,
   updateGroupState: async (): Promise<void> => {
     await Promise.resolve()
     if (failure !== undefined) {
@@ -103,7 +105,7 @@ describe('the two accounts of a merged house', () => {
       try {
         await house.updateGroupState({ Power: true })
       } catch (error) {
-        throw toWriteFailure(error)
+        throw joinFailures(error)
       }
     }
 
