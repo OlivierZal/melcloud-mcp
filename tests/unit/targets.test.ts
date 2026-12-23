@@ -42,7 +42,6 @@ const toGroup = (failure?: Error): AtaGroup => ({
     return { ok: true, value: {} }
   },
   getMemberOperationModes: () => [],
-  getTemperatureRange: () => null,
   updateGroupState: async (): Promise<void> => {
     await Promise.resolve()
     if (failure !== undefined) {
