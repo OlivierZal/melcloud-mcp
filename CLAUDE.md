@@ -13,6 +13,20 @@ what it takes, the steps. It never explains how the connector is built or
 why (owner's rule, 2026-11-22, as in the family's other repositories):
 the reasons are this file's.
 
+Its badges are the libraries' row less two: no `GitHub release`, nothing
+being released here (a deployment is `main` itself, Process, below), and
+no `Docs coverage`, no reference site being built (Tooling boundary,
+below). The License and Node targets are relative, as in the apps: what
+makes the libraries' absolute is the reference site that republishes
+their README. No Cloudflare badge stands beside them, the owner's
+condition being that it be the practice (2026-12-23). Cloudflare offers
+no status badge for Workers Builds, which report to GitHub as a check and
+nothing else. Its Deploy to Cloudflare button copies the repository and
+asks for the Worker's secrets alone (its documentation, not tried): the
+copy's first build would stop at the install, for want of the token the
+family's packages take (Process, below), and Cloudflare's own remote MCP
+demo behind a GitHub sign-in carries none.
+
 It exists for a Claude widget (the iPhone twin of com.melcloud's
 air-to-air group widget): a widget holds no credential and reaches the
 outside through one connector, so MELCloud is reached through this one.
@@ -842,6 +856,19 @@ lock was built under the family's seven-day cooldown and passes
 Cloudflare's `agents` package was tried and left, for the weight of what
 it brings.
 
+**No reference site.** The family's typedoc preset documents what a
+package exports, and a Worker exports its handler alone. Measured
+2026-12-23 with the libraries' typedoc (0.28.20) over `src/index.ts`:
+one symbol, four pages, a documentation coverage of 100 %, and no tool
+in it, the three being registered at run time from schemas nothing
+exports. The preset as shipped refuses even that run, on
+`HandlerEnvironment`, a type the handler names and nothing exports.
+Widened to every module (`expand`), it gives seventy to eighty pages of
+what nobody imports, still without a tool. What documents the connector
+is what a client lists (each tool's description and its two schemas, and
+the instructions), the README for whoever deploys it, and this file for
+the reasons. None is built: the owner's call.
+
 ## Process
 
 Public repository, `OlivierZal/melcloud-mcp`, with the family's process:
@@ -894,6 +921,33 @@ version nobody can rewrite, and an app a store build; this one publishes
 nothing, and a deployment is `main` itself, built at each push with the
 owner's MELCloud credentials beside it. Its history is the released
 artifact, so it gets the guarantee a registry gives the others.
+
+**No version is cut, and `0.1.0` is a constant** (the owner's question,
+weighed 2026-12-23). A sibling's version names what LEAVES its
+repository: a tarball a consumer pins in its manifest, a build a Homey
+installs, several in use at once and none of them `main`, which nobody
+runs. What leaves a library is a release; what leaves this repository is
+a merge. A client pins nothing: it calls an address and is answered by
+whatever is deployed, one version at a time. So a version in the manifest
+would be exact at the merge that sets it and wrong from the next one on,
+Dependabot's included, which deploy without one. It would be exact the
+way a library's is only if a release deployed where a merge does: the
+decision of 2026-12-22 undone, a person between each of Dependabot's
+updates and production, and a tag to deploy from, where Workers Builds
+build a branch, at a push or at a deploy hook's call (their
+documentation): a second branch moved at each release, or a workflow
+holding a Cloudflare token. The server reports the manifest's
+(`serverInfo`), which the protocol keeps for display and logs, no client
+being to act on it. Tagging the head `v0.1.0` for the badge's sake would
+turn that constant into a claim every later deployment belies. One reader
+could pin as a library's consumer does: whoever deploys a copy and means
+to hold it at a point of their choosing. The README names them no
+version: they deploy what they cloned, and the build it offers follows
+`main` of their copy; `SECURITY.md` supports the head of `main` alone. A
+first fork or issue from someone else, or a change they must act on,
+marked `!` in its title, is what would start releases: by hand then, as
+the siblings', the bump riding in the pull request that carries the
+change. Until then none is cut: the owner's call.
 
 What hangs on the three secrets only the owner can set is wired since
 2026-12-21:
