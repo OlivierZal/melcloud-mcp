@@ -548,10 +548,9 @@ describe('the MELCloud accounts of a request', () => {
     await first.melcloud.close()
     const requests = stageWire()
     const { store } = createMemoryStore()
-    for (const [key, value] of first.entries) {
-      // eslint-disable-next-line no-await-in-loop -- two entries, one store
-      await store.put(key, value)
-    }
+    await Promise.all(
+      [...first.entries].map(async ([key, value]) => store.put(key, value)),
+    )
 
     const melcloud = await openMelcloud(
       toTestOptions(store, { home: null }),
