@@ -1,10 +1,5 @@
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
-import {
-  ClassicOperationMode,
-  ClassicTemperature,
-  classicCoolModes,
-  joinFailures,
-} from '@olivierzal/melcloud-api'
+import { ClassicTemperature, joinFailures } from '@olivierzal/melcloud-api'
 import { z } from 'zod'
 
 import manifest from '../package.json' with { type: 'json' }
@@ -16,7 +11,6 @@ import {
   listAtaZones,
 } from './melcloud/targets.ts'
 import {
-  type OperationModeName,
   FAN_SPEEDS,
   HORIZONTAL_VANES,
   OPERATION_MODES,
@@ -100,32 +94,17 @@ const unitsSchema = z
   )
   .describe('Each unit of the zone, in the order of the zone list')
 
-// Whether a mode can cool, by the SDK's own set: the one reading both the
-// names below and the rule of a change go by.
-const canCool = (mode: OperationModeName): boolean =>
-  classicCoolModes.has(ClassicOperationMode[mode])
-
-// The modes that can cool, by name, in the order of the list.
-const COOL_MODE_NAMES = OPERATION_MODES.filter((mode) => canCool(mode)).join(
-  ', ',
-)
-
-// The two rules a change is refused for. Each text is the refusal's own
-// and the one the tool is read with, so the two cannot part.
+// The rule a change is refused for. Its text is the refusal's own and the
+// one the tool is read with, so the two cannot part.
 const AT_LEAST_ONE = 'Give at least one setting to change'
-const COOLING_FLOOR = `A mode that can cool takes ${String(ClassicTemperature.coolingMin)} °C or more`
 
-// Each setting says what it is where a caller fills it in. A rule of the
-// change is said there too: the schema a client lists carries no rule
-// that spans two fields, and a caller would learn it from a refusal.
+// Each setting says what it is where a caller fills it in.
 const updateFields = {
   fanSpeed: z.enum(FAN_SPEEDS).optional().describe('The speed of the fan'),
   operationMode: z
     .enum(OPERATION_MODES)
     .optional()
-    .describe(
-      `The mode the units are to run in. The modes that can cool: ${COOL_MODE_NAMES}`,
-    ),
+    .describe('The mode the units are to run in'),
   power: z.boolean().optional().describe('Whether the units are to be on'),
   setTemperature: z
     .number()
@@ -134,7 +113,7 @@ const updateFields = {
     .multipleOf(HALF_DEGREE)
     .optional()
     .describe(
-      `The target temperature, in degrees Celsius, on the half degree, from ${String(ClassicTemperature.min)} to ${String(ClassicTemperature.max)}. ${COOLING_FLOOR}: a change that names one with a lower temperature is refused`,
+      `The target temperature, in degrees Celsius, on the half degree, from ${String(ClassicTemperature.min)} to ${String(ClassicTemperature.max)}`,
     ),
   vaneHorizontal: z
     .enum(HORIZONTAL_VANES)
@@ -181,11 +160,8 @@ const readOutputSchema = z.looseObject({
   zones: zonesSchema.optional(),
 })
 
-// A change names its zone and at least one setting. A mode that can cool,
-// when the change names one, raises the floor of the temperature it names
-// with it: the rule of the Homey widget, whose floor follows the mode the
-// person CHOSE. A temperature named alone is left to the units' own
-// limits, the zone's mode being theirs to know.
+// A change names its zone and at least one setting. What each unit does
+// with the temperature is MELCloud's to settle, whatever the mode.
 const updateInputSchema = z
   .object({ ...updateFields, zoneId: zoneIdSchema })
   .refine(
@@ -194,14 +170,6 @@ const updateInputSchema = z
         ([key, value]) => key !== 'zoneId' && value !== undefined,
       ),
     { error: AT_LEAST_ONE },
-  )
-  .refine(
-    ({ operationMode, setTemperature }) =>
-      operationMode === undefined ||
-      setTemperature === undefined ||
-      !canCool(operationMode) ||
-      setTemperature >= ClassicTemperature.coolingMin,
-    { error: COOLING_FLOOR, path: ['setTemperature'] },
   )
 
 const updateOutputSchema = z.looseObject({

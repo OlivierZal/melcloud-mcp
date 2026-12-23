@@ -485,43 +485,31 @@ and reads none of it.
 knows of a tool's inputs before it calls is what a client lists: the
 tool's description and the schema of its inputs. That schema holds what
 one field takes (a list of names, 10 to 31 on the half degree) and no
-rule that spans two: the two a change is refused for are zod refinements,
-and the listed schema of `update_ata_group_state` had `required:
-["zoneId"]` and nothing of either (read off the tool list, 2026-12-23).
-So a caller learned from a refusal that a change takes at least one
-setting, and that a setpoint named with a mode that can cool is 16 °C or
-more, the floor of every other being the schema's 10. Both are said now
-where the tool is read: the first in its description, the second on the
-temperature, the modes named on the mode. Each rule has ONE text in
-`src/mcp.ts`, the refusal's and the description's alike, and one reading
-of which modes can cool (`canCool`), so the tool cannot say one thing and
-refuse another. The names and the three figures there are the SDK's
-(`classicCoolModes`, `ClassicTemperature`), read and not typed; the
-README types the names and the 16, and the suite all of them, to hold
-what is listed. Every input says what it is besides, the vanes most of
-all: `horizontal` reads as the way a vane lies as readily as the way it
-sends the air. The words are the settings' own (`updateFields`), so
-`requested` carries them too, which is why they say what the units are TO
-do and not what they do. The suite holds it: an input added without a
-word, or either rule left unsaid, turns a test red (four omissions, each
-seen red), and each refusal is held to the words the tool is listed with
-(six more faults, each seen red: a refusal removed, either one given
-words of its own, the floor moved by one, the listed range, a hint added
-to a read). The floor is still this connector's own rule, the Homey
-widget's twin, from two constants where each unit advertises its own
-bounds (measured 2026-12-23, read-only, on real accounts of both APIs:
-every unit read advertises 16 to 31 in the modes that can cool, 10 to 31
-in the others, which is what the constants say). A rule two hosts write is the
-SDK's to hold, as the zone list became (62.4.0), and it holds its half
-since melcloud-api 65.0.0: a MELCloud Classic building, floor or area
-brings the setpoint it sends within the range its units share, where a
-single unit and each unit of a MELCloud Home building were already held
-within their own. So this refusal is no longer the only floor such a zone
-has. It is what SAYS so: without it, 10 asked with `cool` would leave as
-16 and `requested` would answer 10. Left open at that adoption
-(2026-12-23): whether the rule reads the range of the zone
-(`getTemperatureRange`) in place of the two constants. The schema that
-lists it is written before any zone is known.
+rule that spans several: the one a change is refused for, that it names
+at least one setting, is a zod refinement, and the listed schema of
+`update_ata_group_state` had `required: ["zoneId"]` and nothing of it
+(read off the tool list, 2026-12-23). So a caller learned it from a
+refusal. It is said now where the tool is read, in its description, and
+it has ONE text in `src/mcp.ts`, the refusal's and the description's
+alike, so the tool cannot say one thing and refuse another. The two
+figures of the temperature are the SDK's (`ClassicTemperature`), read
+and not typed; the suite types them, to hold what is listed. Every input
+says what it is besides, the vanes most of all: `horizontal` reads as
+the way a vane lies as readily as the way it sends the air. The words are
+the settings' own (`updateFields`), so `requested` carries them too,
+which is why they say what the units are TO do and not what they do. The
+suite holds it: an input added without a word, or the rule left unsaid,
+turns a test red, and the refusal is held to the words the tool is listed
+with.
+
+**The connector sets no floor of its own on a temperature** (the owner's
+rule, 2026-12-23). From its first commit until then, a change that named
+a mode that can cool was refused under 16 °C, a rule carried from the
+Homey widget. A zone may hold units of several modes and models: the
+temperature leaves as asked, and what each unit does with it is
+MELCloud's to settle ("A write is the SDK's group write", below). The
+schema's 10 to 31 stays: the widest range a unit read so far advertises,
+in whatever mode.
 
 **What the tools' hints claim.** A tool also lists hints a client may
 read to decide whether to ask before it calls (`annotations`,
@@ -576,39 +564,30 @@ rule for MELCloud Classic (2026-11-23) holds here: one POST, its answer
 suffices, no read before or after. So the tool answers with what was
 ASKED (`requested`), never with what the units hold: a unit keeps a
 setting within its own limits, and a single MELCloud Classic unit is sent
-nothing of a setting it already holds. The SDK holds a setpoint within
-those limits (melcloud-api 65.1.0, 2026-12-23): a single unit and each
-unit of a MELCloud Home building within its own, raising a cooling unit's
-setpoint to the floor it advertises (16 on every unit measured); a
-MELCloud Classic building, floor or area, which takes one request for all
-its units, within the range they share (since 65.0.0). Units that share
-none, one heating and one cooling (one that is off counts, by the mode it
-holds), are still sent the value as asked, and MELCloud may show a value
-a unit will not hold for a few minutes before it goes back to the one
-that unit held, not to its bound (the owner's field experience, told
-2026-12-23). So what is SENT can differ from `requested` for every kind
-of zone now: 12 asked of a MELCloud Classic building whose units are all
-in a mode that can cool leaves as 16, and the next read shows 16 where it
-showed 12 (over the tests' stand-in, made to list what it is written,
-against 64.0.0 and 65.1.0, the same day). A widget shows `requested` at
-once, as the Homey widget shows what it was asked, until it reads the
-zone. The tool's own words and the README promise what is true of every
-zone, that a later read shows what the units hold, each within its own
-limits, and not that a unit holds what was asked. One rule of the Homey
-widget is carried to the tool: a mode that can cool (`auto`, `cool`,
-`dry`), when the change names one, refuses a setpoint under 16 named with
-it, the floor following the mode the person CHOSE. A setpoint named alone
-is not refused: the SDK holds it as said above, by the mode each unit is
-listed in, with no request more. A merged house is written on both
-accounts at once, without rollback: a failure names its account, and the
-other keeps the change. The naming is the SDK's since melcloud-api
-65.1.0: `combineAtaGroups` takes the two names (`labels`, `targets.ts`)
-in the order of the groups, an order nothing checks but the suite, which
-a swap of the two turns red. Its `joinFailures` makes one message of
-several failures, each reason once (`group.ts`), and is what reads the
-text of any failure a tool answers with (`mcp.ts`). A wrapper around each
-group and a walk of the failures were written here for that, and in the
-Homey app alike.
+nothing of a setting it already holds. The one guard on a setpoint is the
+SDK's, on the write of ONE unit: a single unit, and each unit of a
+MELCloud Home building, which has no group request, is written within the
+range it advertises for its mode, a cooling unit's setpoint raised to its
+floor (16 on every unit measured). A MELCloud Classic building, floor or
+area takes one request for all its units, and the setpoint goes out as
+asked (melcloud-api 66.0.0, which took back the range 65.0.0 had held it
+to for a day). What each unit does with it is MELCloud's to settle: it
+may show a value a unit will not hold for a few minutes before it goes
+back to the one that unit held (the owner's field experience, told
+2026-12-23), and nothing here makes up for that. A widget shows
+`requested` at once, as the Homey widget shows what it was asked, until
+it reads the zone. The tool's own words and the README promise what is
+true of every zone, that a later read shows what the units hold, each
+within its own limits, and not that a unit holds what was asked. A merged
+house is written on both accounts at once, without rollback: a failure
+names its account, and the other keeps the change. The naming is the
+SDK's since melcloud-api 65.1.0: `combineAtaGroups` takes the two names
+(`labels`, `targets.ts`) in the order of the groups, an order nothing
+checks but the suite, which a swap of the two turns red. Its
+`joinFailures` makes one message of several failures, each reason once
+(`group.ts`), and is what reads the text of any failure a tool answers
+with (`mcp.ts`). A wrapper around each group and a walk of the failures
+were written here for that, and in the Homey app alike.
 
 **What Homey holds stays in Homey.** "Disable shutdown from Homey" is a
 setting of the Homey app's devices: there, a unit that carries it stops

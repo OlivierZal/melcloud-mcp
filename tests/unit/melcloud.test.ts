@@ -439,10 +439,9 @@ describe('the MELCloud accounts of a request', () => {
     ])
   })
 
-  // A Classic building, floor or area: ONE request for all its units, and a
-  // setpoint named alone held within the range they share, by the mode each
-  // is in.
-  it('should write a Classic zone within the limits its units share', async () => {
+  // A Classic building, floor or area: ONE request for all its units, the
+  // setpoint as asked. What each unit does with it is MELCloud's to settle.
+  it('should write a Classic zone in one request, the setpoint as asked', async () => {
     const { melcloud, requests } = await stage({ homeBuildingName: 'Chalet' })
     const zoneId = 'buildings_1'
     await writeAtaGroup(melcloud, { update: { operationMode: 'cool' }, zoneId })
@@ -454,7 +453,7 @@ describe('the MELCloud accounts of a request', () => {
       {
         body: {
           Specification: { BuildingID: 1 },
-          State: { SetTemperature: 16 },
+          State: { SetTemperature: 12 },
         },
         method: 'POST',
       },

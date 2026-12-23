@@ -30,8 +30,7 @@ typically because its units do not agree.
 A change only touches the settings you name, and the answer repeats what
 was asked. A unit holds no setpoint outside its own limits (a unit that
 cools holds none under 16 °C), and a later read shows what the units
-hold. A setpoint under 16 °C asked together with a mode that can cool
-(`auto`, `cool`, `dry`) is refused before anything is sent.
+hold.
 
 MELCloud Classic and MELCloud Home are both supported, together or
 alone. A house both accounts list under the same name appears once, as

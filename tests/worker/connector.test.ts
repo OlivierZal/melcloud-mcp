@@ -364,8 +364,8 @@ describe('the connector on its runtime', () => {
 
   // What a caller reads of a tool is all it knows before it calls: each
   // input says what it is, one added without a word turning this red, and
-  // the two rules a change is refused for are said there, the schema a
-  // client lists carrying none of them.
+  // the rule a change is refused for is said there, the schema a client
+  // lists not carrying it.
   it('should say what each input is, and what a change is refused for', async () => {
     const { accessToken } = await connect()
 
@@ -388,10 +388,7 @@ describe('the connector on its runtime', () => {
       listed.find(({ name }) => name === 'update_ata_group_state')?.description,
     ).toContain('at least one')
     expect(said.get('update_ata_group_state.setTemperature')).toMatch(
-      /from 10 to 31\. .*16 °C or more: .* is refused$/v,
-    )
-    expect(said.get('update_ata_group_state.operationMode')).toMatch(
-      /: auto, cool, dry$/v,
+      /from 10 to 31$/v,
     )
   })
 
@@ -565,43 +562,33 @@ describe('the connector on its runtime', () => {
     ).toHaveLength(1)
   })
 
-  it('should refuse a cold setpoint named with a mode that can cool, nothing sent', async () => {
-    const { accessToken, requests } = await connect()
+  // A zone may hold units of several modes and models, each of them
+  // MELCloud's to hold: no mode named with a setpoint changes what is sent.
+  it.each([
+    ['cool', 3],
+    ['heat', 1],
+  ])(
+    'should send a setpoint named with the mode %s as asked',
+    async (operationMode, wireMode) => {
+      const { accessToken, requests } = await connect()
 
-    const answer = await exchange(accessToken, 'tools/call', {
-      arguments: {
-        operationMode: 'cool',
-        setTemperature: 12,
+      const { structuredContent } = await call(accessToken, 'tools/call', {
+        arguments: { operationMode, setTemperature: 12, zoneId: 'buildings_1' },
+        name: 'update_ata_group_state',
+      })
+
+      expect(structuredContent).toStrictEqual({
+        accounts: { classic: 'signed_in', home: 'not_configured' },
+        requested: { operationMode, setTemperature: 12 },
         zoneId: 'buildings_1',
-      },
-      name: 'update_ata_group_state',
-    })
-
-    expect(JSON.stringify(answer)).toContain(
-      'A mode that can cool takes 16 °C or more',
-    )
-    expect(answer.result?.structuredContent).toBeUndefined()
-    expect(
-      requests.filter(({ path }) => path.endsWith('/SetAta')),
-    ).toHaveLength(0)
-  })
-
-  it('should take a setpoint on that floor with a mode that can cool', async () => {
-    const { accessToken } = await connect()
-
-    const { structuredContent } = await call(accessToken, 'tools/call', {
-      arguments: {
-        operationMode: 'cool',
-        setTemperature: 16,
-        zoneId: 'buildings_1',
-      },
-      name: 'update_ata_group_state',
-    })
-
-    expect(structuredContent).toMatchObject({
-      requested: { operationMode: 'cool', setTemperature: 16 },
-    })
-  })
+      })
+      expect(
+        requests.filter(({ path }) => path.endsWith('/SetAta')),
+      ).toMatchObject([
+        { body: { State: { OperationMode: wireMode, SetTemperature: 12 } } },
+      ])
+    },
+  )
 
   // The words of the refusal are the ones the tool is listed with.
   it('should refuse a change that names no setting, nothing sent and Homey not told', async () => {
@@ -620,25 +607,6 @@ describe('the connector on its runtime', () => {
       requests.filter(({ path }) => path.endsWith('/SetAta')),
     ).toHaveLength(0)
     expect(notices).toStrictEqual([])
-  })
-
-  it('should take that setpoint with a mode that only heats', async () => {
-    const { accessToken } = await connect()
-
-    const { structuredContent } = await call(accessToken, 'tools/call', {
-      arguments: {
-        operationMode: 'heat',
-        setTemperature: 12,
-        zoneId: 'buildings_1',
-      },
-      name: 'update_ata_group_state',
-    })
-
-    expect(structuredContent).toStrictEqual({
-      accounts: { classic: 'signed_in', home: 'not_configured' },
-      requested: { operationMode: 'heat', setTemperature: 12 },
-      zoneId: 'buildings_1',
-    })
   })
 
   it('should tell Homey of a write it sent, once, at the address it holds, the runtime keeping hold of it', async () => {
@@ -669,11 +637,7 @@ describe('the connector on its runtime', () => {
       name: 'get_ata_group_state',
     })
     const answer = await exchange(accessToken, 'tools/call', {
-      arguments: {
-        operationMode: 'cool',
-        setTemperature: 12,
-        zoneId: 'buildings_1',
-      },
+      arguments: { setTemperature: 9, zoneId: 'buildings_1' },
       name: 'update_ata_group_state',
     })
 
