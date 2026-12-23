@@ -481,21 +481,118 @@ and the suite holds that it does: one renamed or added without it turns a
 test red. It changes nothing for a widget, which calls the tools itself
 and reads none of it.
 
-**A write is the SDK's group write, and nothing around it.** The
-owner's rule for MELCloud Classic (2026-11-23) holds here: one POST, its
-answer suffices, no read before or after. So the tool answers with what
-was ASKED (`requested`), never with what the units hold: a unit keeps a
-setting within its own limits (the SDK raises a cooling unit's setpoint
-to 16), and a setting it already holds is not sent at all. A widget
-shows `requested` at once, as the Homey widget shows what it sent, and a
-later read shows the units' verdict. One rule of the Homey widget is
-carried to the tool: a mode that can cool (`auto`, `cool`, `dry`), when
-the change names one, refuses a setpoint under 16 named with it, the
-floor following the mode the person CHOSE. A setpoint named alone is
-left to the units, the zone's mode being theirs to know: reading it
-first would be a read around a write. A merged house is written on both
-accounts at once, without rollback: a failure names its account
-(`failures.ts`), and the other keeps the change.
+**A tool says what each input is, and what it refuses.** What a caller
+knows of a tool's inputs before it calls is what a client lists: the
+tool's description and the schema of its inputs. That schema holds what
+one field takes (a list of names, 10 to 31 on the half degree) and no
+rule that spans two: the two a change is refused for are zod refinements,
+and the listed schema of `update_ata_group_state` had `required:
+["zoneId"]` and nothing of either (read off the tool list, 2026-12-23).
+So a caller learned from a refusal that a change takes at least one
+setting, and that a setpoint named with a mode that can cool is 16 °C or
+more, the floor of every other being the schema's 10. Both are said now
+where the tool is read: the first in its description, the second on the
+temperature, the modes named on the mode. Each rule has ONE text in
+`src/mcp.ts`, the refusal's and the description's alike, and one reading
+of which modes can cool (`canCool`), so the tool cannot say one thing and
+refuse another. The names and the three figures there are the SDK's
+(`classicCoolModes`, `ClassicTemperature`), read and not typed; the
+README types the names and the 16, and the suite all of them, to hold
+what is listed. Every input says what it is besides, the vanes most of
+all: `horizontal` reads as the way a vane lies as readily as the way it
+sends the air. The words are the settings' own (`updateFields`), so
+`requested` carries them too, which is why they say what the units are TO
+do and not what they do. The suite holds it: an input added without a
+word, or either rule left unsaid, turns a test red (four omissions, each
+seen red), and each refusal is held to the words the tool is listed with
+(six more faults, each seen red: a refusal removed, either one given
+words of its own, the floor moved by one, the listed range, a hint added
+to a read). The floor is still this connector's own rule, the Homey
+widget's twin, from two constants where each unit advertises its own
+bounds (measured 2026-12-23, read-only, on real accounts of both APIs:
+every unit read advertises 16 to 31 in the modes that can cool, 10 to 31
+in the others, which is what the constants say). A rule two hosts write is the
+SDK's to hold, as the zone list became (62.4.0). Not moved here yet
+(2026-12-23): melcloud-api 64.0.0, which this connector pins, sends a
+MELCloud Classic building, floor or area its setpoint with no bounds, so
+this refusal is the only floor such a zone has. The change that has a
+zone hold its own write to the range its units share is proposed for
+melcloud-api 65.0.0 (the owner's go, the same day); this rule and this
+text are weighed again when the connector adopts it.
+
+**What the tools' hints claim.** A tool also lists hints a client may
+read to decide whether to ask before it calls (`annotations`,
+`src/mcp.ts`). The protocol calls them hints, not to be relied on from a
+server the client does not trust, and one left out takes the least safe
+value: a tool that says nothing is taken to write, to destroy and not to
+bear a repeat. So each hint that bears on a tool is stated, and the suite
+holds the three sets whole: a read says the two that bear on it, the
+protocol giving the other two a meaning on a tool that writes alone. The
+two reads say `readOnlyHint`. All three say `openWorldHint`: each reaches
+MELCloud, which is outside the connector. The write says
+`idempotentHint`: the same change sent twice leaves the units where the
+first left them, and it is what lets Claude Code send again a call whose
+connection closed (its MCP page, read 2026-12-23). And the write says
+`destructiveHint: false`, as it has since the first commit. `true` was
+weighed (2026-12-23) and left, on the owner's word, for what it would
+cost the widget this connector exists for. An iPhone reads a connector's
+hints, by the guide Claude builds a widget from (Anthropic's
+`iphone-widget-builder` skill, its text on connectors, read the same
+day): "The iPhone takes from the connector's own marks whether a tool
+reads, writes or destroys, and a tool with no mark counts as one that
+destroys." One "marked as a plain write goes through at the FIRST tap";
+the first call of the others "can send nothing" and be refused, the same
+call going through in the twenty seconds that follow. So under `true` a
+change made from the widget would take a second tap, every time, where
+the tap that sends is already the person's yes to settings they prepared.
+Not seen on a device, the write having never been deployed saying `true`.
+What stood for `true` is kept here, for the day the question comes back.
+The protocol keeps `false` for a tool that "performs only additive
+updates" (revision 2026-07-28), and a change writes over the settings a
+zone held. The protocol's own text does not say whether a setting written
+over counts; among the tools that set a device, what was read that day
+leans to `true` (twelve, against two `false` and three that say nothing).
+Anthropic's criteria for its directory ask `true` of a tool that modifies
+data (they bind a connector listed there, which this one is not). Home
+Assistant's source marks its own set-temperature tool destructive (its
+fan-mode tool too, on its development branch), by a default its developer
+documentation says covers a change to something that exists. The
+protocol's reference file server marks the tool that overwrites a file,
+and not the one that appends. Over the fifty update tools read, of every
+kind, there is no such lean (22 `true`, 18 `false`, 10 that say nothing):
+GitHub's and Cloudflare's servers mark most of theirs `false`. A hint is
+the tool's, not a call's: this one can switch off every unit of a house,
+which is what `true` would be for. What it is documented to change in
+Claude's apps besides (Cowork's safety page, read 2026-12-23, which
+speaks of a tool its connector marks as destructive and names no hint):
+in Auto mode, a tool set to "Always allow" is still checked, or asked
+for. The Agent SDK documents one more, on a tool set to always ask.
+
+**A write is the SDK's group write, and nothing around it.** The owner's
+rule for MELCloud Classic (2026-11-23) holds here: one POST, its answer
+suffices, no read before or after. So the tool answers with what was
+ASKED (`requested`), never with what the units hold: a unit keeps a
+setting within its own limits, and a single MELCloud Classic unit is sent
+nothing of a setting it already holds. Who holds a setpoint within those
+limits depends on the zone (read in melcloud-api 64.0.0, 2026-12-23): the
+SDK does for a single unit and for each unit of a MELCloud Home building,
+raising a cooling unit's setpoint to the floor it advertises (16 on
+every unit measured); a MELCloud Classic building, floor or area is sent
+the value as asked, in one request for all its units, and MELCloud may
+show a value a unit will not hold for a few minutes before it goes back
+to the one that unit held, not to its bound (the owner's field
+experience, told 2026-12-23). A widget shows `requested` at once, as the
+Homey widget shows what it sent, and a read made once those minutes have
+passed shows the units' verdict. The tool's own words and the README
+still say a later read, or the next one, shows it: left as they are until
+the connector adopts the SDK's hold, which changes what a read shows. One
+rule of the Homey widget is carried to the tool: a mode that can cool
+(`auto`, `cool`, `dry`), when the change names one, refuses a setpoint
+under 16 named with it, the floor following the mode the person CHOSE. A
+setpoint named alone is left to the units, the zone's mode being theirs
+to know: reading it first would be a read around a write. A merged house
+is written on both accounts at once, without rollback: a failure names
+its account (`failures.ts`), and the other keeps the change.
 
 **What Homey holds stays in Homey.** "Disable shutdown from Homey" is a
 setting of the Homey app's devices: there, a unit that carries it stops
