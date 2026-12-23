@@ -7,6 +7,14 @@ or from a Claude widget on your iPhone.
 You deploy it yourself, on your own Cloudflare account. Your MELCloud
 credentials stay there, and only you can sign in to it.
 
+[![License](https://img.shields.io/github/license/OlivierZal/melcloud-mcp)](LICENSE)
+[![Node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FOlivierZal%2Fmelcloud-mcp%2Fmain%2Fpackage.json&query=%24.engines.node&label=node&color=brightgreen)](package.json)
+[![CI](https://img.shields.io/github/actions/workflow/status/OlivierZal/melcloud-mcp/ci.yml?branch=main&label=CI)](https://github.com/OlivierZal/melcloud-mcp/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/OlivierZal/melcloud-mcp/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/OlivierZal/melcloud-mcp/security/code-scanning)
+
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=OlivierZal_melcloud-mcp&metric=alert_status)](https://sonarcloud.io/dashboard?id=OlivierZal_melcloud-mcp)
+[![Test coverage](https://sonarcloud.io/api/project_badges/measure?project=OlivierZal_melcloud-mcp&metric=coverage)](https://sonarcloud.io/component_measures?id=OlivierZal_melcloud-mcp&metric=coverage)
+
 ## What Claude can do with it
 
 | Tool                     | What it does                                                                                                                                                                               |
