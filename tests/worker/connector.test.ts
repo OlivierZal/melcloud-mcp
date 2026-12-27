@@ -535,7 +535,8 @@ describe('the connector on its runtime', () => {
   // the sign-in one of them makes is waited for across them. This suite's
   // runtime has the cross-request handling of promises switched off, which
   // a deployment has on: what a request does there with another request's
-  // promise was measured apart, on the runtime itself (CLAUDE.md).
+  // promise was measured apart, on the runtime itself
+  // (`.claude/decisions/accounts.md`).
   it('should sign in once to MELCloud for calls made at once', async () => {
     const { accessToken } = await connect()
     await env.SESSION_KV.delete('melcloud:classic')
