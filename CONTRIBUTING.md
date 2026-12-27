@@ -66,4 +66,5 @@ fix with the test that fails without it.
 - CI must be green; review threads resolved.
 - A change to who is let in, to what is stored or to what is logged is a
   security change: treat it with the care `SECURITY.md` describes, and
-  read `CLAUDE.md`, which holds the decisions and their reasons.
+  read `CLAUDE.md` and the files of `.claude/` it names, which hold the
+  decisions and their reasons.
