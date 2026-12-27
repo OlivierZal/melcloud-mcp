@@ -2,17 +2,9 @@ import { library } from '@olivierzal/configs/eslint'
 import { type Config, defineConfig } from 'eslint/config'
 
 const config: Config[] = defineConfig([
-  // `.claude/` holds agent-session worktrees, `.wrangler/` the local
-  // runtime's state; the Worker's environment types are generated
-  // (`npm run generate`).
-  {
-    ignores: [
-      '.claude/',
-      '.wrangler/',
-      'coverage/',
-      'worker-configuration.d.ts',
-    ],
-  },
+  // `.wrangler/` holds the local runtime's state; the Worker's
+  // environment types are generated (`npm run generate`).
+  { ignores: ['.wrangler/', 'coverage/', 'worker-configuration.d.ts'] },
   ...library({
     // The Workers runtime loads the module `wrangler.jsonc` names as
     // `main` by its path.
