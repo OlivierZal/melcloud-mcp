@@ -151,3 +151,12 @@ has no expiration date (the owner's choice, 2026-12-22: it reads packages
 and does nothing else), and GitHub removes one that has not served for a
 year. So a build that fails at the install on an unchanged lock is the
 token, first. The connector already live is not concerned.
+
+One setting of the build is in a file: Cloudflare installs the Node
+`.nvmrc` names (its documentation; the build of 2026-12-30 says it in its
+log, `nodejs@22.23.0` with `npm@10.9.2`). The file moved from 22.23.0 to 26
+on 2026-12-31, with the family: it is the Node to develop on, and the
+record of configs on dependencies has the reasons. Tried that day outside
+Cloudflare, on Node 26.15.1 with that npm: `npm ci`, then
+`npm run deploy -- --dry-run`, both green, and the bundle is the same to
+the byte as on 22.24.0. Not seen yet: Cloudflare's own build on Node 26.

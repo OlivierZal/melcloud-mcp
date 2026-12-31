@@ -28,8 +28,8 @@ verified yet.
   Measure on the deployed Worker before moving it. The connector needs the
   Workers Paid plan.
 - The logs keep failures only.
-- The build settings live in the owner's dashboard and in no file. A build
-  that fails at the install, on an unchanged lock, is its GitHub token
-  first.
+- Cloudflare builds with the Node `.nvmrc` names. The other build settings
+  live in the owner's dashboard and in no file. A build that fails at the
+  install, on an unchanged lock, is its GitHub token first.
 - A fault that reached production is undone by a revert, merged, or by the
   dashboard's rollback.

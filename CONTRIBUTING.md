@@ -5,7 +5,7 @@ workflow expected before opening a pull request.
 
 ## Prerequisites
 
-- Node.js from [`.nvmrc`](.nvmrc), currently `22.23.0` (`nvm use` /
+- Node.js from [`.nvmrc`](.nvmrc), currently `26` (`nvm use` /
   `fnm use` pick it up)
 - npm 10+
 - A GitHub personal access token with the `read:packages` scope, exported
